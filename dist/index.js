@@ -2683,7 +2683,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.1174.0";
+var version = "3.1178.0";
 var packageInfo = {
 	version: version};
 
@@ -7652,7 +7652,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.1174.0";
+var version = "3.1178.0";
 var packageInfo = {
 	version: version};
 
