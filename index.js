@@ -15,6 +15,7 @@ const ECR_REGISTRY_ID_PATTERN = /^\d{12}$/;
 const CALLER_PRINCIPAL_ARN_PATTERN = /^arn:[a-z0-9-]+:(?:iam|sts)::(\d{12}):/;
 const SIGNIN_GRANT_TYPE = 'client_credentials';
 const SIGNIN_RESOURCE = 'ecr.amazonaws.com';
+const GLOBAL_TOKEN_MIN_DURATION_SECONDS = 300;
 
 const INPUTS = {
   httpProxy: 'http-proxy',
@@ -22,6 +23,7 @@ const INPUTS = {
   registries: 'registries',
   registryType: 'registry-type',
   tokenType: 'ecr-private-token-type',
+  globalTokenDurationSeconds: 'global-token-duration-seconds',
   skipLogout: 'skip-logout'
 };
 
@@ -135,7 +137,19 @@ function getCallerAccountId(accessToken) {
   return match[1];
 }
 
-async function getEcrGlobalAuthTokenWrapper(registryIds, httpsProxyAgent) {
+function parseGlobalTokenDurationSeconds(value) {
+  if (!/^\d+$/.test(value)) {
+    throw new Error(`Invalid input for '${INPUTS.globalTokenDurationSeconds}': '${value}' is not a whole number of seconds`);
+  }
+  const durationSeconds = Number(value);
+  // The maximum is enforced by AWS Sign-In, so only the documented minimum is checked here.
+  if (durationSeconds < GLOBAL_TOKEN_MIN_DURATION_SECONDS) {
+    throw new Error(`Invalid input for '${INPUTS.globalTokenDurationSeconds}': the minimum is ${GLOBAL_TOKEN_MIN_DURATION_SECONDS} seconds`);
+  }
+  return durationSeconds;
+}
+
+async function getEcrGlobalAuthTokenWrapper(registryIds, httpsProxyAgent, durationSeconds) {
   // Match the regional-token interface: registries selects accounts, defaulting
   // to the caller's account, and the configured SDK region selects the regional
   // registry endpoints.
@@ -163,7 +177,8 @@ async function getEcrGlobalAuthTokenWrapper(registryIds, httpsProxyAgent) {
   });
   const command = new CreateBearerTokenCommand({
     grantType: SIGNIN_GRANT_TYPE,
-    resource: SIGNIN_RESOURCE
+    resource: SIGNIN_RESOURCE,
+    durationSeconds
   });
   let bearerTokenResponse;
   try {
@@ -235,6 +250,7 @@ async function run() {
   const registries = core.getInput(INPUTS.registries, { required: false });
   const registryType = core.getInput(INPUTS.registryType, { required: false }).toLowerCase() || REGISTRY_TYPES.private;
   const tokenType = (core.getInput(INPUTS.tokenType, { required: false }) || TOKEN_TYPES.regional).toLowerCase();
+  const globalTokenDurationSecondsInput = core.getInput(INPUTS.globalTokenDurationSeconds, { required: false });
   const skipLogout = core.getInput(INPUTS.skipLogout, { required: false }).toLowerCase() === 'true';
 
   const registryUriState = [];
@@ -250,6 +266,13 @@ async function run() {
     }
     const useGlobalToken = registryType === REGISTRY_TYPES.private &&
       tokenType === TOKEN_TYPES.global;
+    let globalTokenDurationSeconds;
+    if (globalTokenDurationSecondsInput) {
+      if (!useGlobalToken) {
+        throw new Error(`'${INPUTS.globalTokenDurationSeconds}' requires '${INPUTS.tokenType}: ${TOKEN_TYPES.global}'`);
+      }
+      globalTokenDurationSeconds = parseGlobalTokenDurationSeconds(globalTokenDurationSecondsInput);
+    }
 
     // Notify customer if they don't have their password masked
     if (!maskPassword) {
@@ -275,7 +298,7 @@ async function run() {
     if (registryType === REGISTRY_TYPES.public) {
       authTokenResponse = await getEcrPublicAuthTokenWrapper(authTokenRequest, httpsProxyAgent);
     } else if (useGlobalToken) {
-      authTokenResponse = await getEcrGlobalAuthTokenWrapper(registryIds, httpsProxyAgent);
+      authTokenResponse = await getEcrGlobalAuthTokenWrapper(registryIds, httpsProxyAgent, globalTokenDurationSeconds);
     } else {
       authTokenResponse = await getEcrAuthTokenWrapper(authTokenRequest, httpsProxyAgent);
     }
