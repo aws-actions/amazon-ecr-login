@@ -292,6 +292,8 @@ HTTP_PROXY="http://companydomain.com:3128"
 
 The action will read the underlying proxy configuration from the environment, and you don't need to configure it in the action.
 
+If the proxy answers the tunnel request (CONNECT) with any status other than HTTP 200, the step fails.
+
 ## Permissions
 
 ### ECR Private
