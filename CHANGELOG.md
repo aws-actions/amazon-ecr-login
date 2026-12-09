@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+### [2.2.1](https://github.com/aws-actions/amazon-ecr-login/compare/v2.2.0...v2.2.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* reject non-200 proxy CONNECT responses ([#1486](https://github.com/aws-actions/amazon-ecr-login/issues/1486)) ([2ded031](https://github.com/aws-actions/amazon-ecr-login/commit/2ded031ca84311115c81edcd9801ce1c28f0169b))
+
+
+### Dependency Updates
+
+* **deps:** bump @aws-sdk/client-ecr from 3.1164.0 to 3.1169.0 ([#1431](https://github.com/aws-actions/amazon-ecr-login/issues/1431)) ([f1f9b96](https://github.com/aws-actions/amazon-ecr-login/commit/f1f9b964fef1281c00010b0fb70af885ac918eed))
+* **deps:** bump @aws-sdk/client-ecr from 3.1169.0 to 3.1175.0 ([#1452](https://github.com/aws-actions/amazon-ecr-login/issues/1452)) ([5e2303b](https://github.com/aws-actions/amazon-ecr-login/commit/5e2303be8c0aa543a4a66cfed3ef5b1ebbebccbb))
+* **deps:** bump @aws-sdk/client-ecr from 3.1175.0 to 3.1179.0 ([#1465](https://github.com/aws-actions/amazon-ecr-login/issues/1465)) ([04bea41](https://github.com/aws-actions/amazon-ecr-login/commit/04bea41c49cb039a51513f977b2b34e0dd54c277))
+* **deps:** bump @aws-sdk/client-ecr from 3.1179.0 to 3.1185.0 ([#1488](https://github.com/aws-actions/amazon-ecr-login/issues/1488)) ([f701bc3](https://github.com/aws-actions/amazon-ecr-login/commit/f701bc33b26870dc2b2e5f67160363a89a5eba1a))
+* **deps:** bump @aws-sdk/client-ecr-public from 3.1164.0 to 3.1169.0 ([#1429](https://github.com/aws-actions/amazon-ecr-login/issues/1429)) ([979f84c](https://github.com/aws-actions/amazon-ecr-login/commit/979f84ccfaeb68bfe2fb027d4c38c99d00e4f37c))
+* **deps:** bump @aws-sdk/client-ecr-public from 3.1169.0 to 3.1175.0 ([#1451](https://github.com/aws-actions/amazon-ecr-login/issues/1451)) ([1e9234b](https://github.com/aws-actions/amazon-ecr-login/commit/1e9234b81fac1b4101f77f5178abad8bae934c39))
+* **deps:** bump @aws-sdk/client-ecr-public from 3.1175.0 to 3.1179.0 ([#1467](https://github.com/aws-actions/amazon-ecr-login/issues/1467)) ([36f512e](https://github.com/aws-actions/amazon-ecr-login/commit/36f512e2bc55a6de0a1798a80e488fce2d9cd6d6))
+* **deps:** bump @aws-sdk/client-ecr-public from 3.1179.0 to 3.1185.0 ([#1490](https://github.com/aws-actions/amazon-ecr-login/issues/1490)) ([c0c8b17](https://github.com/aws-actions/amazon-ecr-login/commit/c0c8b17ef4a1cd4e322f8fac5a35694c0d8d01f3))
+* **deps:** bump @aws-sdk/client-signin from 3.1165.0 to 3.1169.0 ([#1428](https://github.com/aws-actions/amazon-ecr-login/issues/1428)) ([2f26f82](https://github.com/aws-actions/amazon-ecr-login/commit/2f26f8218a1c1ef94d4d156d3c38b61b95389ea0))
+* **deps:** bump @aws-sdk/client-signin from 3.1169.0 to 3.1175.0 ([#1450](https://github.com/aws-actions/amazon-ecr-login/issues/1450)) ([9117c39](https://github.com/aws-actions/amazon-ecr-login/commit/9117c397bc2981b4f5e36c26db76d99e21d5fbd3))
+* **deps:** bump @aws-sdk/client-signin from 3.1175.0 to 3.1179.0 ([#1468](https://github.com/aws-actions/amazon-ecr-login/issues/1468)) ([4ad93b4](https://github.com/aws-actions/amazon-ecr-login/commit/4ad93b4e419f2a39d3d8650986d1c8a288e96470))
+* **deps:** bump @aws-sdk/client-signin from 3.1179.0 to 3.1185.0 ([#1487](https://github.com/aws-actions/amazon-ecr-login/issues/1487)) ([ee9cf55](https://github.com/aws-actions/amazon-ecr-login/commit/ee9cf55d045d13446c78148525f034997853da51))
+* **deps:** bump @aws-sdk/credential-providers ([#1430](https://github.com/aws-actions/amazon-ecr-login/issues/1430)) ([68e1f1a](https://github.com/aws-actions/amazon-ecr-login/commit/68e1f1a22aefa0ddd07fc0d4f249161806657177))
+* **deps:** bump @aws-sdk/credential-providers ([#1449](https://github.com/aws-actions/amazon-ecr-login/issues/1449)) ([72e5c82](https://github.com/aws-actions/amazon-ecr-login/commit/72e5c8298fd2a7de6d3f538235685bcbfc1d61d2))
+* **deps:** bump @aws-sdk/credential-providers ([#1464](https://github.com/aws-actions/amazon-ecr-login/issues/1464)) ([efdaf28](https://github.com/aws-actions/amazon-ecr-login/commit/efdaf28bc64eb1d86a6c3510845e6ef3baa41e7c))
+* **deps:** bump @aws-sdk/credential-providers ([#1489](https://github.com/aws-actions/amazon-ecr-login/issues/1489)) ([44000c5](https://github.com/aws-actions/amazon-ecr-login/commit/44000c59acc9314370f99f626076cbe5d4f38b9c))
+
 ## [2.2.0](https://github.com/aws-actions/amazon-ecr-login/compare/v2.1.7...v2.2.0) (2026-11-17)
 
 
