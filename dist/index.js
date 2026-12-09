@@ -7,7 +7,7 @@ import { createRequire as __WEBPACK_EXTERNAL_createRequire } from "module";
 var __webpack_unused_export__;
 const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
 const { getHttpAuthSchemeEndpointRuleSetPlugin, DefaultIdentityProviderConfig, getHttpSigningPlugin, createPaginator } = __nccwpck_require__(402);
-const { normalizeProvider, getSmithyContext, ServiceException, NoOpLogger, emitWarningIfUnsupportedVersion, loadConfigsForDefaultMode, getDefaultExtensionConfiguration, resolveDefaultRuntimeConfig, Client, makeBuilder, createAggregatedClient } = __nccwpck_require__(2658);
+const { normalizeProvider, getSmithyContext, ServiceException, NoOpLogger, emitWarningIfUnsupportedVersion, loadConfigsForDefaultMode, getDefaultExtensionConfiguration, resolveDefaultRuntimeConfig, Client, makeBuilder, createWaiter, checkExceptions, WaiterState, createAggregatedClient } = __nccwpck_require__(2658);
 const { Command: $Command } = __nccwpck_require__(2658);
 __webpack_unused_export__ = $Command;
 __webpack_unused_export__ = Client;
@@ -76,7 +76,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.1178.0";
+var version = "3.1184.0";
 var packageInfo = {
 	version: version};
 
@@ -149,6 +149,19 @@ class ECRPUBLICServiceException extends ServiceException {
     }
 }
 
+class AssociationAlreadyExistsException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#AssociationAlreadyExistsException";
+    name = "AssociationAlreadyExistsException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "AssociationAlreadyExistsException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, AssociationAlreadyExistsException.prototype);
+    }
+}
 class InvalidParameterException extends ECRPUBLICServiceException {
     static shapeId = "com.amazonaws.ecrpublic#InvalidParameterException";
     name = "InvalidParameterException";
@@ -162,17 +175,17 @@ class InvalidParameterException extends ECRPUBLICServiceException {
         Object.setPrototypeOf(this, InvalidParameterException.prototype);
     }
 }
-class RegistryNotFoundException extends ECRPUBLICServiceException {
-    static shapeId = "com.amazonaws.ecrpublic#RegistryNotFoundException";
-    name = "RegistryNotFoundException";
+class LimitExceededException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#LimitExceededException";
+    name = "LimitExceededException";
     $fault = "client";
     constructor(opts) {
         super({
-            name: "RegistryNotFoundException",
+            name: "LimitExceededException",
             $fault: "client",
             ...opts,
         });
-        Object.setPrototypeOf(this, RegistryNotFoundException.prototype);
+        Object.setPrototypeOf(this, LimitExceededException.prototype);
     }
 }
 class RepositoryNotFoundException extends ECRPUBLICServiceException {
@@ -212,6 +225,45 @@ class UnsupportedCommandException extends ECRPUBLICServiceException {
             ...opts,
         });
         Object.setPrototypeOf(this, UnsupportedCommandException.prototype);
+    }
+}
+class AssociationNotFoundException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#AssociationNotFoundException";
+    name = "AssociationNotFoundException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "AssociationNotFoundException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, AssociationNotFoundException.prototype);
+    }
+}
+class RegistryNotFoundException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#RegistryNotFoundException";
+    name = "RegistryNotFoundException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "RegistryNotFoundException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, RegistryNotFoundException.prototype);
+    }
+}
+class DeletionNotAllowedException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#DeletionNotAllowedException";
+    name = "DeletionNotAllowedException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "DeletionNotAllowedException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, DeletionNotAllowedException.prototype);
     }
 }
 class EmptyUploadException extends ECRPUBLICServiceException {
@@ -279,6 +331,19 @@ class UploadNotFoundException extends ECRPUBLICServiceException {
         Object.setPrototypeOf(this, UploadNotFoundException.prototype);
     }
 }
+class ConflictException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#ConflictException";
+    name = "ConflictException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "ConflictException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, ConflictException.prototype);
+    }
+}
 class InvalidTagParameterException extends ECRPUBLICServiceException {
     static shapeId = "com.amazonaws.ecrpublic#InvalidTagParameterException";
     name = "InvalidTagParameterException";
@@ -290,19 +355,6 @@ class InvalidTagParameterException extends ECRPUBLICServiceException {
             ...opts,
         });
         Object.setPrototypeOf(this, InvalidTagParameterException.prototype);
-    }
-}
-class LimitExceededException extends ECRPUBLICServiceException {
-    static shapeId = "com.amazonaws.ecrpublic#LimitExceededException";
-    name = "LimitExceededException";
-    $fault = "client";
-    constructor(opts) {
-        super({
-            name: "LimitExceededException",
-            $fault: "client",
-            ...opts,
-        });
-        Object.setPrototypeOf(this, LimitExceededException.prototype);
     }
 }
 class RepositoryAlreadyExistsException extends ECRPUBLICServiceException {
@@ -331,6 +383,19 @@ class TooManyTagsException extends ECRPUBLICServiceException {
         Object.setPrototypeOf(this, TooManyTagsException.prototype);
     }
 }
+class ValidationException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#ValidationException";
+    name = "ValidationException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "ValidationException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, ValidationException.prototype);
+    }
+}
 class RepositoryNotEmptyException extends ECRPUBLICServiceException {
     static shapeId = "com.amazonaws.ecrpublic#RepositoryNotEmptyException";
     name = "RepositoryNotEmptyException";
@@ -357,6 +422,19 @@ class RepositoryPolicyNotFoundException extends ECRPUBLICServiceException {
         Object.setPrototypeOf(this, RepositoryPolicyNotFoundException.prototype);
     }
 }
+class EntitlementNotFoundException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#EntitlementNotFoundException";
+    name = "EntitlementNotFoundException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "EntitlementNotFoundException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, EntitlementNotFoundException.prototype);
+    }
+}
 class ImageNotFoundException extends ECRPUBLICServiceException {
     static shapeId = "com.amazonaws.ecrpublic#ImageNotFoundException";
     name = "ImageNotFoundException";
@@ -368,6 +446,32 @@ class ImageNotFoundException extends ECRPUBLICServiceException {
             ...opts,
         });
         Object.setPrototypeOf(this, ImageNotFoundException.prototype);
+    }
+}
+class ScanNotFoundException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#ScanNotFoundException";
+    name = "ScanNotFoundException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "ScanNotFoundException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, ScanNotFoundException.prototype);
+    }
+}
+class PublisherReportNotFoundException extends ECRPUBLICServiceException {
+    static shapeId = "com.amazonaws.ecrpublic#PublisherReportNotFoundException";
+    name = "PublisherReportNotFoundException";
+    $fault = "client";
+    constructor(opts) {
+        super({
+            name: "PublisherReportNotFoundException",
+            $fault: "client",
+            ...opts,
+        });
+        Object.setPrototypeOf(this, PublisherReportNotFoundException.prototype);
     }
 }
 class RepositoryCatalogDataNotFoundException extends ECRPUBLICServiceException {
@@ -470,25 +574,64 @@ class ReferencedImagesNotFoundException extends ECRPUBLICServiceException {
     }
 }
 
+const _AAEE = "AssociationAlreadyExistsException";
 const _AD = "AuthorizationData";
+const _ANFE = "AssociationNotFoundException";
+const _AR = "AssociatedRepository";
+const _ARL = "AssociatedRepositoryList";
+const _ARR = "AssociateRepositoriesRequest";
+const _ARRs = "AssociateRepositoriesResponse";
+const _ARs = "AssociateRepositories";
 const _BCLA = "BatchCheckLayerAvailability";
 const _BCLAR = "BatchCheckLayerAvailabilityRequest";
 const _BCLARa = "BatchCheckLayerAvailabilityResponse";
 const _BDI = "BatchDeleteImage";
 const _BDIR = "BatchDeleteImageRequest";
 const _BDIRa = "BatchDeleteImageResponse";
+const _CE = "ConflictException";
+const _CID = "ContainerImageDetails";
 const _CLU = "CompleteLayerUpload";
 const _CLUR = "CompleteLayerUploadRequest";
 const _CLURo = "CompleteLayerUploadResponse";
+const _CPR = "CreatePremiumRepository";
+const _CPRR = "CreatePremiumRepositoryRequest";
+const _CPRRr = "CreatePremiumRepositoryResponse";
 const _CR = "CreateRepository";
 const _CRR = "CreateRepositoryRequest";
 const _CRRr = "CreateRepositoryResponse";
+const _CS = "CvssScore";
+const _CSA = "CvssScoreAdjustment";
+const _CSAL = "CvssScoreAdjustmentList";
+const _CSD = "CvssScoreDetails";
+const _CSL = "CvssScoreList";
+const _DEI = "DescribeEntitledImages";
+const _DEIR = "DescribeEntitledImagesRequest";
+const _DEIRe = "DescribeEntitledImagesResponse";
+const _DEIT = "DescribeEntitledImageTags";
+const _DEITR = "DescribeEntitledImageTagsRequest";
+const _DEITRe = "DescribeEntitledImageTagsResponse";
+const _DER = "DescribeEntitledRepositories";
+const _DERR = "DescribeEntitledRepositoriesRequest";
+const _DERRe = "DescribeEntitledRepositoriesResponse";
 const _DI = "DescribeImages";
 const _DIR = "DescribeImagesRequest";
 const _DIRe = "DescribeImagesResponse";
+const _DISF = "DescribeImageScanFindings";
+const _DISFR = "DescribeImageScanFindingsRequest";
+const _DISFRe = "DescribeImageScanFindingsResponse";
 const _DIT = "DescribeImageTags";
 const _DITR = "DescribeImageTagsRequest";
 const _DITRe = "DescribeImageTagsResponse";
+const _DNAE = "DeletionNotAllowedException";
+const _DPR = "DeletePremiumRepository";
+const _DPRP = "DeletePremiumRepositoryPolicy";
+const _DPRPR = "DeletePremiumRepositoryPolicyRequest";
+const _DPRPRe = "DeletePremiumRepositoryPolicyResponse";
+const _DPRR = "DeletePremiumRepositoryRequest";
+const _DPRRe = "DeletePremiumRepositoryResponse";
+const _DPRRes = "DescribePremiumRepositoriesRequest";
+const _DPRResc = "DescribePremiumRepositoriesResponse";
+const _DPRe = "DescribePremiumRepositories";
 const _DR = "DeleteRepository";
 const _DRP = "DeleteRepositoryPolicy";
 const _DRPR = "DeleteRepositoryPolicyRequest";
@@ -499,12 +642,31 @@ const _DRRes = "DescribeRegistriesRequest";
 const _DRResc = "DescribeRegistriesResponse";
 const _DRRescr = "DescribeRepositoriesRequest";
 const _DRRescri = "DescribeRepositoriesResponse";
+const _DRRi = "DisassociateRepositoriesRequest";
+const _DRRis = "DisassociateRepositoriesResponse";
 const _DRe = "DescribeRegistries";
 const _DRes = "DescribeRepositories";
+const _DRi = "DisassociateRepositories";
+const _EID = "EntitledImageDetail";
+const _EIDL = "EntitledImageDetailList";
+const _EITD = "EntitledImageTagDetail";
+const _EITDL = "EntitledImageTagDetailList";
+const _ENFE = "EntitlementNotFoundException";
+const _ER = "EntitledRepository";
+const _ERL = "EntitledRepositoryList";
 const _EUE = "EmptyUploadException";
 const _GAT = "GetAuthorizationToken";
 const _GATR = "GetAuthorizationTokenRequest";
 const _GATRe = "GetAuthorizationTokenResponse";
+const _GDUFPR = "GetDownloadUrlForPublisherReport";
+const _GDUFPRR = "GetDownloadUrlForPublisherReportRequest";
+const _GDUFPRRe = "GetDownloadUrlForPublisherReportResponse";
+const _GPRCD = "GetPremiumRepositoryCatalogData";
+const _GPRCDR = "GetPremiumRepositoryCatalogDataRequest";
+const _GPRCDRe = "GetPremiumRepositoryCatalogDataResponse";
+const _GPRP = "GetPremiumRepositoryPolicy";
+const _GPRPR = "GetPremiumRepositoryPolicyRequest";
+const _GPRPRe = "GetPremiumRepositoryPolicyResponse";
 const _GRCD = "GetRegistryCatalogData";
 const _GRCDR = "GetRegistryCatalogDataRequest";
 const _GRCDRe = "GetRegistryCatalogDataResponse";
@@ -530,6 +692,10 @@ const _ILUR = "InitiateLayerUploadRequest";
 const _ILURn = "InitiateLayerUploadResponse";
 const _INFE = "ImageNotFoundException";
 const _IPE = "InvalidParameterException";
+const _ISF = "ImageScanFinding";
+const _ISFL = "ImageScanFindingList";
+const _ISFm = "ImageScanFindings";
+const _ISS = "ImageScanStatus";
 const _ITAEE = "ImageTagAlreadyExistsException";
 const _ITD = "ImageTagDetail";
 const _ITDL = "ImageTagDetailList";
@@ -542,6 +708,9 @@ const _LF = "LayerFailure";
 const _LFL = "LayerFailureList";
 const _LL = "LayerList";
 const _LNFE = "LayersNotFoundException";
+const _LPR = "ListPublisherReports";
+const _LPRR = "ListPublisherReportsRequest";
+const _LPRRi = "ListPublisherReportsResponse";
 const _LPTSE = "LayerPartTooSmallException";
 const _LTFR = "ListTagsForResource";
 const _LTFRR = "ListTagsForResourceRequest";
@@ -549,13 +718,26 @@ const _LTFRRi = "ListTagsForResourceResponse";
 const _PI = "PutImage";
 const _PIR = "PutImageRequest";
 const _PIRu = "PutImageResponse";
+const _PPRCD = "PutPremiumRepositoryCatalogData";
+const _PPRCDR = "PutPremiumRepositoryCatalogDataRequest";
+const _PPRCDRu = "PutPremiumRepositoryCatalogDataResponse";
+const _PPRP = "PutPremiumRepositoryProducts";
+const _PPRPR = "PutPremiumRepositoryProductsRequest";
+const _PPRPRu = "PutPremiumRepositoryProductsResponse";
+const _PR = "PremiumRepository";
 const _PRCD = "PutRegistryCatalogData";
 const _PRCDR = "PutRegistryCatalogDataRequest";
 const _PRCDRu = "PutRegistryCatalogDataResponse";
 const _PRCDRut = "PutRepositoryCatalogDataRequest";
 const _PRCDRute = "PutRepositoryCatalogDataResponse";
 const _PRCDu = "PutRepositoryCatalogData";
-const _R = "Registry";
+const _PRL = "PremiumRepositoryList";
+const _PRLu = "PublisherReportList";
+const _PRNFE = "PublisherReportNotFoundException";
+const _PRP = "PublisherReportPeriod";
+const _PRu = "PublisherReport";
+const _PVD = "PackageVulnerabilityDetails";
+const _R = "Recommendation";
 const _RA = "RegistryAlias";
 const _RAEE = "RepositoryAlreadyExistsException";
 const _RAL = "RegistryAliasList";
@@ -563,19 +745,35 @@ const _RCD = "RegistryCatalogData";
 const _RCDI = "RepositoryCatalogDataInput";
 const _RCDNFE = "RepositoryCatalogDataNotFoundException";
 const _RCDe = "RepositoryCatalogData";
+const _RD = "ResourceDetails";
 const _RID = "ReferencedImageDetail";
 const _RINFE = "ReferencedImagesNotFoundException";
 const _RL = "RegistryList";
 const _RLe = "RepositoryList";
+const _RLes = "ResourceList";
 const _RNEE = "RepositoryNotEmptyException";
 const _RNFE = "RegistryNotFoundException";
 const _RNFEe = "RepositoryNotFoundException";
 const _RPNFE = "RepositoryPolicyNotFoundException";
-const _Re = "Repository";
+const _Re = "Registry";
+const _Rem = "Remediation";
+const _Rep = "Repository";
+const _Res = "Resource";
+const _SD = "ScoreDetails";
 const _SE = "ServerException";
+const _SIS = "SetImageStatus";
+const _SISR = "SetImageStatusRequest";
+const _SISRe = "SetImageStatusResponse";
+const _SNFE = "ScanNotFoundException";
+const _SPRP = "SetPremiumRepositoryPolicy";
+const _SPRPR = "SetPremiumRepositoryPolicyRequest";
+const _SPRPRe = "SetPremiumRepositoryPolicyResponse";
 const _SRP = "SetRepositoryPolicy";
 const _SRPR = "SetRepositoryPolicyRequest";
 const _SRPRe = "SetRepositoryPolicyResponse";
+const _SRS = "SetRepositoryState";
+const _SRSR = "SetRepositoryStateRequest";
+const _SRSRe = "SetRepositoryStateResponse";
 const _T = "Tag";
 const _TL = "TagList";
 const _TMTE = "TooManyTagsException";
@@ -591,34 +789,71 @@ const _UR = "UntagResource";
 const _URR = "UntagResourceRequest";
 const _URRn = "UntagResourceResponse";
 const _V = "Value";
-const _a = "aliases";
+const _VE = "ValidationException";
+const _VP = "VulnerablePackage";
+const _VPL = "VulnerablePackagesList";
+const _a = "architecture";
+const _aAI = "awsAccountId";
 const _aD = "authorizationData";
 const _aMT = "artifactMediaType";
+const _aR = "associatedRepositories";
+const _aRN = "associatedRepositoryName";
+const _aRT = "associatedRepositoryType";
 const _aT = "authorizationToken";
 const _aTb = "aboutText";
+const _aTr = "artifactTypes";
+const _ad = "adjustments";
+const _al = "aliases";
 const _ar = "architectures";
+const _arc = "arch";
+const _au = "author";
+const _b = "badges";
+const _bS = "baseScore";
 const _c = "client";
 const _cA = "createdAt";
 const _cD = "catalogData";
+const _cI = "containerImage";
+const _ca = "categories";
+const _cv = "cvss";
 const _d = "description";
 const _dN = "displayName";
+const _dPD = "deprecationPeriodDays";
 const _dRA = "defaultRegistryAlias";
+const _dU = "downloadUrl";
+const _de = "details";
 const _e = "error";
 const _eA = "expiresAt";
+const _eAx = "exploitAvailable";
+const _eD = "endDate";
+const _eVPI = "entitledViaProductId";
+const _ep = "epoch";
 const _f = "failures";
+const _fA = "fixAvailable";
 const _fC = "failureCode";
+const _fI = "findingId";
+const _fIV = "fixedInVersion";
+const _fOA = "firstObservedAt";
+const _fP = "filePath";
 const _fR = "failureReason";
+const _fSC = "findingSeverityCounts";
+const _fi = "findings";
 const _fo = "force";
+const _g = "granularity";
 const _i = "image";
 const _iD = "imageDetails";
 const _iDm = "imageDigest";
 const _iDma = "imageDetail";
+const _iH = "imageHash";
 const _iI = "imageIds";
 const _iIm = "imageId";
 const _iM = "imageManifest";
 const _iMMT = "imageManifestMediaType";
 const _iPA = "imagePushedAt";
+const _iS = "imageStatus";
+const _iSCA = "imageScanCompletedAt";
+const _iSF = "imageScanFindings";
 const _iSIB = "imageSizeInBytes";
+const _iSS = "imageScanStatus";
 const _iT = "imageTags";
 const _iTD = "imageTagDetails";
 const _iTm = "imageTag";
@@ -628,53 +863,133 @@ const _lBR = "lastByteReceived";
 const _lD = "layerDigests";
 const _lDa = "layerDigest";
 const _lIB = "logoImageBlob";
+const _lOA = "lastObservedAt";
 const _lPB = "layerPartBlob";
 const _lS = "layerSize";
 const _lU = "logoUrl";
 const _lVBR = "lastValidByteReceived";
 const _m = "message";
 const _mC = "marketplaceCertified";
+const _mP = "marketplaceProducts";
 const _mR = "maxResults";
 const _mT = "mediaType";
+const _me = "metric";
 const _n = "name";
 const _nT = "nextToken";
 const _oS = "operatingSystems";
+const _p = "platform";
+const _pA = "pushedAt";
 const _pFB = "partFirstByte";
 const _pLB = "partLastByte";
+const _pM = "packageManager";
+const _pR = "premiumRepository";
 const _pRA = "primaryRegistryAlias";
+const _pRU = "premiumRegistryUri";
 const _pS = "partSize";
+const _pSr = "premiumStatus";
 const _pT = "policyText";
-const _r = "repository";
-const _rA = "resourceArn";
-const _rAe = "registryArn";
-const _rAep = "repositoryArn";
+const _pVD = "packageVulnerabilityDetails";
+const _pe = "period";
+const _r = "registry";
+const _rA = "registryAlias";
+const _rAe = "repositoryArn";
+const _rAeg = "registryArn";
+const _rAes = "resourceArn";
 const _rCD = "registryCatalogData";
+const _rDN = "registryDisplayName";
 const _rI = "registryId";
+const _rIe = "reportId";
 const _rN = "repositoryName";
 const _rNe = "repositoryNames";
-const _rU = "registryUri";
-const _rUe = "repositoryUri";
-const _re = "registries";
+const _rT = "repositoryType";
+const _rTe = "reportType";
+const _rU = "repositoryUri";
+const _rUe = "referenceUrls";
+const _rUeg = "registryUri";
+const _rV = "relatedVulnerabilities";
+const _re = "repository";
+const _rea = "reason";
+const _rec = "recommendation";
+const _reg = "registries";
+const _rel = "release";
+const _rem = "remediation";
 const _rep = "repositories";
+const _repo = "reports";
+const _res = "resources";
 const _s = "smithy.ts.sdk.synthetic.com.amazonaws.ecrpublic";
+const _sD = "scoreDetails";
+const _sDA = "scheduledDeletionAt";
+const _sDt = "startDate";
+const _sIB = "sizeInBytes";
+const _sLH = "sourceLayerHash";
+const _sMD = "subjectManifestDigest";
+const _sS = "scoreSource";
+const _sU = "sourceUrl";
+const _sV = "scoringVector";
+const _sc = "score";
 const _se = "server";
-const _st = "status";
+const _sev = "severity";
+const _so = "source";
+const _st = "state";
+const _sta = "status";
 const _t = "tags";
 const _tK = "tagKeys";
+const _te = "text";
+const _ti = "title";
+const _ty = "type";
+const _u = "url";
+const _uA = "updatedAt";
 const _uI = "uploadId";
 const _uT = "usageText";
-const _v = "verified";
+const _v = "version";
+const _vCA = "vendorCreatedAt";
+const _vI = "vulnerabilityId";
+const _vP = "vulnerablePackages";
+const _vS = "vendorSeverity";
+const _vSUA = "vulnerabilitySourceUpdatedAt";
+const _vUA = "vendorUpdatedAt";
+const _ve = "verified";
 const n0 = "com.amazonaws.ecrpublic";
 const _s_registry = new TypeRegistry(_s);
 var ECRPUBLICServiceException$ = [-3, _s, "ECRPUBLICServiceException", 0, [], []];
 _s_registry.registerError(ECRPUBLICServiceException$, ECRPUBLICServiceException);
 const n0_registry = new TypeRegistry(n0);
+var AssociationAlreadyExistsException$ = [-3, n0, _AAEE,
+    { [_e]: _c },
+    [_m],
+    [0]
+];
+n0_registry.registerError(AssociationAlreadyExistsException$, AssociationAlreadyExistsException);
+var AssociationNotFoundException$ = [-3, n0, _ANFE,
+    { [_e]: _c },
+    [_m],
+    [0]
+];
+n0_registry.registerError(AssociationNotFoundException$, AssociationNotFoundException);
+var ConflictException$ = [-3, n0, _CE,
+    { [_e]: _c },
+    [_m],
+    [0]
+];
+n0_registry.registerError(ConflictException$, ConflictException);
+var DeletionNotAllowedException$ = [-3, n0, _DNAE,
+    { [_e]: _c },
+    [_m],
+    [0]
+];
+n0_registry.registerError(DeletionNotAllowedException$, DeletionNotAllowedException);
 var EmptyUploadException$ = [-3, n0, _EUE,
     { [_e]: _c },
     [_m],
     [0]
 ];
 n0_registry.registerError(EmptyUploadException$, EmptyUploadException);
+var EntitlementNotFoundException$ = [-3, n0, _ENFE,
+    { [_e]: _c },
+    [_m],
+    [0]
+];
+n0_registry.registerError(EntitlementNotFoundException$, EntitlementNotFoundException);
 var ImageAlreadyExistsException$ = [-3, n0, _IAEE,
     { [_e]: _c },
     [_m],
@@ -747,6 +1062,12 @@ var LimitExceededException$ = [-3, n0, _LEE,
     [0]
 ];
 n0_registry.registerError(LimitExceededException$, LimitExceededException);
+var PublisherReportNotFoundException$ = [-3, n0, _PRNFE,
+    { [_e]: _c },
+    [_m],
+    [0]
+];
+n0_registry.registerError(PublisherReportNotFoundException$, PublisherReportNotFoundException);
 var ReferencedImagesNotFoundException$ = [-3, n0, _RINFE,
     { [_e]: _c },
     [_m],
@@ -789,6 +1110,12 @@ var RepositoryPolicyNotFoundException$ = [-3, n0, _RPNFE,
     [0]
 ];
 n0_registry.registerError(RepositoryPolicyNotFoundException$, RepositoryPolicyNotFoundException);
+var ScanNotFoundException$ = [-3, n0, _SNFE,
+    { [_e]: _c },
+    [_m],
+    [0]
+];
+n0_registry.registerError(ScanNotFoundException$, ScanNotFoundException);
 var ServerException$ = [-3, n0, _SE,
     { [_e]: _se },
     [_m],
@@ -813,9 +1140,30 @@ var UploadNotFoundException$ = [-3, n0, _UNFE,
     [0]
 ];
 n0_registry.registerError(UploadNotFoundException$, UploadNotFoundException);
+var ValidationException$ = [-3, n0, _VE,
+    { [_e]: _c },
+    [_m],
+    [0]
+];
+n0_registry.registerError(ValidationException$, ValidationException);
 const errorTypeRegistries = [
     _s_registry,
     n0_registry,
+];
+var AssociatedRepository$ = [3, n0, _AR,
+    0,
+    [_rN, _rT],
+    [0, 0]
+];
+var AssociateRepositoriesRequest$ = [3, n0, _ARR,
+    0,
+    [_rN, _rT, _aRN, _aRT, _rI],
+    [0, 0, 0, 0, 0], 4
+];
+var AssociateRepositoriesResponse$ = [3, n0, _ARRs,
+    0,
+    [_rI, _rN, _rT, _aRN, _aRT],
+    [0, 0, 0, 0, 0]
 ];
 var AuthorizationData$ = [3, n0, _AD,
     0,
@@ -824,8 +1172,8 @@ var AuthorizationData$ = [3, n0, _AD,
 ];
 var BatchCheckLayerAvailabilityRequest$ = [3, n0, _BCLAR,
     0,
-    [_rN, _lD, _rI],
-    [0, 64 | 0, 0], 2
+    [_rN, _lD, _rI, _rT],
+    [0, 64 | 0, 0, 0], 2
 ];
 var BatchCheckLayerAvailabilityResponse$ = [3, n0, _BCLARa,
     0,
@@ -834,8 +1182,8 @@ var BatchCheckLayerAvailabilityResponse$ = [3, n0, _BCLARa,
 ];
 var BatchDeleteImageRequest$ = [3, n0, _BDIR,
     0,
-    [_rN, _iI, _rI],
-    [0, () => ImageIdentifierList, 0], 2
+    [_rN, _iI, _rI, _rT],
+    [0, () => ImageIdentifierList, 0, 0], 2
 ];
 var BatchDeleteImageResponse$ = [3, n0, _BDIRa,
     0,
@@ -844,13 +1192,28 @@ var BatchDeleteImageResponse$ = [3, n0, _BDIRa,
 ];
 var CompleteLayerUploadRequest$ = [3, n0, _CLUR,
     0,
-    [_rN, _uI, _lD, _rI],
-    [0, 0, 64 | 0, 0], 3
+    [_rN, _uI, _lD, _rI, _rT],
+    [0, 0, 64 | 0, 0, 0], 3
 ];
 var CompleteLayerUploadResponse$ = [3, n0, _CLURo,
     0,
-    [_rI, _rN, _uI, _lDa],
-    [0, 0, 0, 0]
+    [_rI, _rN, _rT, _uI, _lDa],
+    [0, 0, 0, 0, 0]
+];
+var ContainerImageDetails$ = [3, n0, _CID,
+    0,
+    [_a, _au, _iH, _iT, _p, _pA, _r, _rN],
+    [0, 0, 0, 64 | 0, 0, 4, 0, 0]
+];
+var CreatePremiumRepositoryRequest$ = [3, n0, _CPRR,
+    0,
+    [_rN, _mP, _cD, _t],
+    [0, 64 | 0, () => RepositoryCatalogDataInput$, () => TagList], 2
+];
+var CreatePremiumRepositoryResponse$ = [3, n0, _CPRRr,
+    0,
+    [_pR, _cD],
+    [() => PremiumRepository$, () => RepositoryCatalogData$]
 ];
 var CreateRepositoryRequest$ = [3, n0, _CRR,
     0,
@@ -859,8 +1222,43 @@ var CreateRepositoryRequest$ = [3, n0, _CRR,
 ];
 var CreateRepositoryResponse$ = [3, n0, _CRRr,
     0,
-    [_r, _cD],
+    [_re, _cD],
     [() => Repository$, () => RepositoryCatalogData$]
+];
+var CvssScore$ = [3, n0, _CS,
+    0,
+    [_bS, _sV, _so, _v],
+    [1, 0, 0, 0]
+];
+var CvssScoreAdjustment$ = [3, n0, _CSA,
+    0,
+    [_me, _rea],
+    [0, 0]
+];
+var CvssScoreDetails$ = [3, n0, _CSD,
+    0,
+    [_ad, _sc, _sS, _sV, _v],
+    [() => CvssScoreAdjustmentList, 1, 0, 0, 0]
+];
+var DeletePremiumRepositoryPolicyRequest$ = [3, n0, _DPRPR,
+    0,
+    [_rN, _rI],
+    [0, 0], 1
+];
+var DeletePremiumRepositoryPolicyResponse$ = [3, n0, _DPRPRe,
+    0,
+    [_rI, _rN, _pT],
+    [0, 0, 0]
+];
+var DeletePremiumRepositoryRequest$ = [3, n0, _DPRR,
+    0,
+    [_rN, _rI],
+    [0, 0], 1
+];
+var DeletePremiumRepositoryResponse$ = [3, n0, _DPRRe,
+    0,
+    [_pR],
+    [() => PremiumRepository$]
 ];
 var DeleteRepositoryPolicyRequest$ = [3, n0, _DRPR,
     0,
@@ -879,13 +1277,53 @@ var DeleteRepositoryRequest$ = [3, n0, _DRR,
 ];
 var DeleteRepositoryResponse$ = [3, n0, _DRRe,
     0,
-    [_r],
+    [_re],
     [() => Repository$]
+];
+var DescribeEntitledImagesRequest$ = [3, n0, _DEIR,
+    0,
+    [_rN, _rA, _iI, _nT, _mR],
+    [0, 0, () => ImageIdentifierList, 0, 1], 2
+];
+var DescribeEntitledImagesResponse$ = [3, n0, _DEIRe,
+    0,
+    [_iD, _rN, _rA, _nT],
+    [() => EntitledImageDetailList, 0, 0, 0], 1
+];
+var DescribeEntitledImageTagsRequest$ = [3, n0, _DEITR,
+    0,
+    [_rN, _rA, _nT, _mR],
+    [0, 0, 0, 1], 2
+];
+var DescribeEntitledImageTagsResponse$ = [3, n0, _DEITRe,
+    0,
+    [_iTD, _rN, _rA, _nT],
+    [() => EntitledImageTagDetailList, 0, 0, 0], 1
+];
+var DescribeEntitledRepositoriesRequest$ = [3, n0, _DERR,
+    0,
+    [_nT, _mR],
+    [0, 1]
+];
+var DescribeEntitledRepositoriesResponse$ = [3, n0, _DERRe,
+    0,
+    [_rep, _nT],
+    [() => EntitledRepositoryList, 0], 1
+];
+var DescribeImageScanFindingsRequest$ = [3, n0, _DISFR,
+    0,
+    [_rN, _iIm, _rI, _rT, _nT, _mR],
+    [0, () => ImageIdentifier$, 0, 0, 0, 1], 2
+];
+var DescribeImageScanFindingsResponse$ = [3, n0, _DISFRe,
+    0,
+    [_iSS, _rI, _rN, _iIm, _iSF, _nT],
+    [() => ImageScanStatus$, 0, 0, () => ImageIdentifier$, () => ImageScanFindings$, 0], 1
 ];
 var DescribeImagesRequest$ = [3, n0, _DIR,
     0,
-    [_rN, _rI, _iI, _nT, _mR],
-    [0, 0, () => ImageIdentifierList, 0, 1], 1
+    [_rN, _rI, _rT, _iI, _nT, _mR],
+    [0, 0, 0, () => ImageIdentifierList, 0, 1], 1
 ];
 var DescribeImagesResponse$ = [3, n0, _DIRe,
     0,
@@ -894,13 +1332,23 @@ var DescribeImagesResponse$ = [3, n0, _DIRe,
 ];
 var DescribeImageTagsRequest$ = [3, n0, _DITR,
     0,
-    [_rN, _rI, _nT, _mR],
-    [0, 0, 0, 1], 1
+    [_rN, _rI, _rT, _nT, _mR],
+    [0, 0, 0, 0, 1], 1
 ];
 var DescribeImageTagsResponse$ = [3, n0, _DITRe,
     0,
     [_iTD, _nT],
     [() => ImageTagDetailList, 0]
+];
+var DescribePremiumRepositoriesRequest$ = [3, n0, _DPRRes,
+    0,
+    [_rI, _rNe, _mR, _nT],
+    [0, 64 | 0, 1, 0]
+];
+var DescribePremiumRepositoriesResponse$ = [3, n0, _DPRResc,
+    0,
+    [_rep, _nT],
+    [() => PremiumRepositoryList, 0], 1
 ];
 var DescribeRegistriesRequest$ = [3, n0, _DRRes,
     0,
@@ -909,7 +1357,7 @@ var DescribeRegistriesRequest$ = [3, n0, _DRRes,
 ];
 var DescribeRegistriesResponse$ = [3, n0, _DRResc,
     0,
-    [_re, _nT],
+    [_reg, _nT],
     [() => RegistryList, 0], 1
 ];
 var DescribeRepositoriesRequest$ = [3, n0, _DRRescr,
@@ -922,6 +1370,31 @@ var DescribeRepositoriesResponse$ = [3, n0, _DRRescri,
     [_rep, _nT],
     [() => RepositoryList, 0]
 ];
+var DisassociateRepositoriesRequest$ = [3, n0, _DRRi,
+    0,
+    [_rN, _rT, _aRN, _aRT, _rI],
+    [0, 0, 0, 0, 0], 4
+];
+var DisassociateRepositoriesResponse$ = [3, n0, _DRRis,
+    0,
+    [_rI, _rN, _rT, _aRN, _aRT],
+    [0, 0, 0, 0, 0]
+];
+var EntitledImageDetail$ = [3, n0, _EID,
+    0,
+    [_rN, _iDm, _iT, _iSIB, _iPA, _iMMT, _aMT, _iS, _sDA],
+    [0, 0, 64 | 0, 1, 4, 0, 0, 0, 4]
+];
+var EntitledImageTagDetail$ = [3, n0, _EITD,
+    0,
+    [_iTm, _cA, _iDma],
+    [0, 4, () => ReferencedImageDetail$]
+];
+var EntitledRepository$ = [3, n0, _ER,
+    0,
+    [_rA, _rN, _rAe, _rU, _st, _eVPI, _rDN],
+    [0, 0, 0, 0, 0, 0, 0]
+];
 var GetAuthorizationTokenRequest$ = [3, n0, _GATR,
     0,
     [],
@@ -931,6 +1404,36 @@ var GetAuthorizationTokenResponse$ = [3, n0, _GATRe,
     0,
     [_aD],
     [() => AuthorizationData$]
+];
+var GetDownloadUrlForPublisherReportRequest$ = [3, n0, _GDUFPRR,
+    0,
+    [_rIe],
+    [0], 1
+];
+var GetDownloadUrlForPublisherReportResponse$ = [3, n0, _GDUFPRRe,
+    0,
+    [_rIe, _dU],
+    [0, 0], 2
+];
+var GetPremiumRepositoryCatalogDataRequest$ = [3, n0, _GPRCDR,
+    0,
+    [_rN, _rI],
+    [0, 0], 1
+];
+var GetPremiumRepositoryCatalogDataResponse$ = [3, n0, _GPRCDRe,
+    0,
+    [_rI, _rN, _cD],
+    [0, 0, () => RepositoryCatalogData$]
+];
+var GetPremiumRepositoryPolicyRequest$ = [3, n0, _GPRPR,
+    0,
+    [_rN, _rI],
+    [0, 0], 1
+];
+var GetPremiumRepositoryPolicyResponse$ = [3, n0, _GPRPRe,
+    0,
+    [_rI, _rN, _pT],
+    [0, 0, 0]
 ];
 var GetRegistryCatalogDataRequest$ = [3, n0, _GRCDR,
     0,
@@ -964,13 +1467,13 @@ var GetRepositoryPolicyResponse$ = [3, n0, _GRPRe,
 ];
 var Image$ = [3, n0, _I,
     0,
-    [_rI, _rN, _iIm, _iM, _iMMT],
-    [0, 0, () => ImageIdentifier$, 0, 0]
+    [_rI, _rN, _rT, _iIm, _iM, _iMMT, _sMD],
+    [0, 0, 0, () => ImageIdentifier$, 0, 0, 0]
 ];
 var ImageDetail$ = [3, n0, _ID,
     0,
-    [_rI, _rN, _iDm, _iT, _iSIB, _iPA, _iMMT, _aMT],
-    [0, 0, 0, 64 | 0, 1, 4, 0, 0]
+    [_rI, _rN, _rT, _iDm, _iT, _iSIB, _iPA, _iMMT, _aMT, _sMD, _iS, _sDA],
+    [0, 0, 0, 0, 64 | 0, 1, 4, 0, 0, 0, 0, 4]
 ];
 var ImageFailure$ = [3, n0, _IF,
     0,
@@ -982,6 +1485,21 @@ var ImageIdentifier$ = [3, n0, _II,
     [_iDm, _iTm],
     [0, 0]
 ];
+var ImageScanFinding$ = [3, n0, _ISF,
+    0,
+    [_aAI, _fI, _d, _fOA, _lOA, _pVD, _rem, _res, _sc, _sD, _sev, _sta, _ti, _ty, _uA, _fA, _eAx],
+    [0, 0, 0, 4, 4, () => PackageVulnerabilityDetails$, () => Remediation$, () => ResourceList, 1, () => ScoreDetails$, 0, 0, 0, 0, 4, 0, 0]
+];
+var ImageScanFindings$ = [3, n0, _ISFm,
+    0,
+    [_iSCA, _vSUA, _fSC, _fi],
+    [4, 4, 128 | 1, () => ImageScanFindingList]
+];
+var ImageScanStatus$ = [3, n0, _ISS,
+    0,
+    [_sta, _d],
+    [0, 0]
+];
 var ImageTagDetail$ = [3, n0, _ITD,
     0,
     [_iTm, _cA, _iDma],
@@ -989,8 +1507,8 @@ var ImageTagDetail$ = [3, n0, _ITD,
 ];
 var InitiateLayerUploadRequest$ = [3, n0, _ILUR,
     0,
-    [_rN, _rI],
-    [0, 0], 1
+    [_rN, _rI, _rT],
+    [0, 0, 0], 1
 ];
 var InitiateLayerUploadResponse$ = [3, n0, _ILURn,
     0,
@@ -1007,9 +1525,19 @@ var LayerFailure$ = [3, n0, _LF,
     [_lDa, _fC, _fR],
     [0, 0, 0]
 ];
+var ListPublisherReportsRequest$ = [3, n0, _LPRR,
+    0,
+    [_rTe, _g, _mR, _nT],
+    [0, 0, 1, 0]
+];
+var ListPublisherReportsResponse$ = [3, n0, _LPRRi,
+    0,
+    [_repo, _nT],
+    [() => PublisherReportList, 0], 1
+];
 var ListTagsForResourceRequest$ = [3, n0, _LTFRR,
     0,
-    [_rA],
+    [_rAes],
     [0], 1
 ];
 var ListTagsForResourceResponse$ = [3, n0, _LTFRRi,
@@ -1017,20 +1545,60 @@ var ListTagsForResourceResponse$ = [3, n0, _LTFRRi,
     [_t],
     [() => TagList]
 ];
+var PackageVulnerabilityDetails$ = [3, n0, _PVD,
+    0,
+    [_cv, _rUe, _rV, _so, _sU, _vCA, _vS, _vUA, _vI, _vP],
+    [() => CvssScoreList, 64 | 0, 64 | 0, 0, 0, 4, 0, 4, 0, () => VulnerablePackagesList]
+];
+var PremiumRepository$ = [3, n0, _PR,
+    0,
+    [_rAe, _rI, _rN, _rU, _cA, _mP, _aR, _st],
+    [0, 0, 0, 0, 4, 64 | 0, () => AssociatedRepositoryList, 0]
+];
+var PublisherReport$ = [3, n0, _PRu,
+    0,
+    [_rIe, _rTe, _g, _pe, _sIB, _cA],
+    [0, 0, 0, () => PublisherReportPeriod$, 1, 4], 6
+];
+var PublisherReportPeriod$ = [3, n0, _PRP,
+    0,
+    [_sDt, _eD],
+    [0, 0], 2
+];
 var PutImageRequest$ = [3, n0, _PIR,
     0,
-    [_rN, _iM, _rI, _iMMT, _iTm, _iDm],
-    [0, 0, 0, 0, 0, 0], 2
+    [_rN, _iM, _rI, _rT, _iMMT, _iTm, _iDm],
+    [0, 0, 0, 0, 0, 0, 0], 2
 ];
 var PutImageResponse$ = [3, n0, _PIRu,
     0,
     [_i],
     [() => Image$]
 ];
+var PutPremiumRepositoryCatalogDataRequest$ = [3, n0, _PPRCDR,
+    0,
+    [_rN, _cD, _rI],
+    [0, () => RepositoryCatalogDataInput$, 0], 2
+];
+var PutPremiumRepositoryCatalogDataResponse$ = [3, n0, _PPRCDRu,
+    0,
+    [_rI, _rN, _cD],
+    [0, 0, () => RepositoryCatalogData$]
+];
+var PutPremiumRepositoryProductsRequest$ = [3, n0, _PPRPR,
+    0,
+    [_rN, _mP, _rI],
+    [0, 64 | 0, 0], 2
+];
+var PutPremiumRepositoryProductsResponse$ = [3, n0, _PPRPRu,
+    0,
+    [_rI, _rN, _mP],
+    [0, 0, 64 | 0]
+];
 var PutRegistryCatalogDataRequest$ = [3, n0, _PRCDR,
     0,
-    [_dN],
-    [0]
+    [_dN, _d, _lIB],
+    [0, 0, 21]
 ];
 var PutRegistryCatalogDataResponse$ = [3, n0, _PRCDRu,
     0,
@@ -1047,40 +1615,85 @@ var PutRepositoryCatalogDataResponse$ = [3, n0, _PRCDRute,
     [_cD],
     [() => RepositoryCatalogData$]
 ];
+var Recommendation$ = [3, n0, _R,
+    0,
+    [_u, _te],
+    [0, 0]
+];
 var ReferencedImageDetail$ = [3, n0, _RID,
     0,
-    [_iDm, _iSIB, _iPA, _iMMT, _aMT],
-    [0, 1, 4, 0, 0]
+    [_iDm, _iSIB, _iPA, _iMMT, _aMT, _iS, _sDA],
+    [0, 1, 4, 0, 0, 0, 4]
 ];
-var Registry$ = [3, n0, _R,
+var Registry$ = [3, n0, _Re,
     0,
-    [_rI, _rAe, _rU, _v, _a],
-    [0, 0, 0, 2, () => RegistryAliasList], 5
+    [_rI, _rAeg, _rUeg, _ve, _al, _pSr, _pRU],
+    [0, 0, 0, 2, () => RegistryAliasList, 0, 0], 5
 ];
 var RegistryAlias$ = [3, n0, _RA,
     0,
-    [_n, _st, _pRA, _dRA],
+    [_n, _sta, _pRA, _dRA],
     [0, 0, 2, 2], 4
 ];
 var RegistryCatalogData$ = [3, n0, _RCD,
     0,
-    [_dN],
-    [0]
+    [_dN, _d, _lU],
+    [0, 0, 0]
 ];
-var Repository$ = [3, n0, _Re,
+var Remediation$ = [3, n0, _Rem,
     0,
-    [_rAep, _rI, _rN, _rUe, _cA],
-    [0, 0, 0, 0, 4]
+    [_rec],
+    [() => Recommendation$]
+];
+var Repository$ = [3, n0, _Rep,
+    0,
+    [_rAe, _rI, _rN, _rU, _cA, _aR],
+    [0, 0, 0, 0, 4, () => AssociatedRepositoryList]
 ];
 var RepositoryCatalogData$ = [3, n0, _RCDe,
     0,
-    [_d, _ar, _oS, _lU, _aTb, _uT, _mC],
-    [0, 64 | 0, 64 | 0, 0, 0, 0, 2]
+    [_d, _ar, _oS, _lU, _aTb, _uT, _mC, _ca, _b, _aTr],
+    [0, 64 | 0, 64 | 0, 0, 0, 0, 2, 64 | 0, 64 | 0, 64 | 0]
 ];
 var RepositoryCatalogDataInput$ = [3, n0, _RCDI,
     0,
-    [_d, _ar, _oS, _lIB, _aTb, _uT],
-    [0, 64 | 0, 64 | 0, 21, 0, 0]
+    [_d, _ar, _oS, _lIB, _aTb, _uT, _ca],
+    [0, 64 | 0, 64 | 0, 21, 0, 0, 64 | 0]
+];
+var Resource$ = [3, n0, _Res,
+    0,
+    [_de, _ty],
+    [() => ResourceDetails$, 0]
+];
+var ResourceDetails$ = [3, n0, _RD,
+    0,
+    [_cI],
+    [() => ContainerImageDetails$]
+];
+var ScoreDetails$ = [3, n0, _SD,
+    0,
+    [_cv],
+    [() => CvssScoreDetails$]
+];
+var SetImageStatusRequest$ = [3, n0, _SISR,
+    0,
+    [_rN, _rT, _iIm, _sta, _rI, _dPD],
+    [0, 0, () => ImageIdentifier$, 0, 0, 1], 4
+];
+var SetImageStatusResponse$ = [3, n0, _SISRe,
+    0,
+    [_rN, _rT, _iIm, _sta, _sDA],
+    [0, 0, () => ImageIdentifier$, 0, 4]
+];
+var SetPremiumRepositoryPolicyRequest$ = [3, n0, _SPRPR,
+    0,
+    [_rN, _pT, _rI, _fo],
+    [0, 0, 0, 2], 2
+];
+var SetPremiumRepositoryPolicyResponse$ = [3, n0, _SPRPRe,
+    0,
+    [_rI, _rN, _pT],
+    [0, 0, 0]
 ];
 var SetRepositoryPolicyRequest$ = [3, n0, _SRPR,
     0,
@@ -1092,6 +1705,16 @@ var SetRepositoryPolicyResponse$ = [3, n0, _SRPRe,
     [_rI, _rN, _pT],
     [0, 0, 0]
 ];
+var SetRepositoryStateRequest$ = [3, n0, _SRSR,
+    0,
+    [_rN, _rT, _st, _rI],
+    [0, 0, 0, 0], 3
+];
+var SetRepositoryStateResponse$ = [3, n0, _SRSRe,
+    0,
+    [_rI, _rN, _rT, _st],
+    [0, 0, 0, 0]
+];
 var Tag$ = [3, n0, _T,
     0,
     [_K, _V],
@@ -1099,7 +1722,7 @@ var Tag$ = [3, n0, _T,
 ];
 var TagResourceRequest$ = [3, n0, _TRR,
     0,
-    [_rA, _t],
+    [_rAes, _t],
     [0, () => TagList], 2
 ];
 var TagResourceResponse$ = [3, n0, _TRRa,
@@ -1109,7 +1732,7 @@ var TagResourceResponse$ = [3, n0, _TRRa,
 ];
 var UntagResourceRequest$ = [3, n0, _URR,
     0,
-    [_rA, _tK],
+    [_rAes, _tK],
     [0, 64 | 0], 2
 ];
 var UntagResourceResponse$ = [3, n0, _URRn,
@@ -1119,13 +1742,36 @@ var UntagResourceResponse$ = [3, n0, _URRn,
 ];
 var UploadLayerPartRequest$ = [3, n0, _ULPR,
     0,
-    [_rN, _uI, _pFB, _pLB, _lPB, _rI],
-    [0, 0, 1, 1, 21, 0], 5
+    [_rN, _uI, _pFB, _pLB, _lPB, _rI, _rT],
+    [0, 0, 1, 1, 21, 0, 0], 5
 ];
 var UploadLayerPartResponse$ = [3, n0, _ULPRp,
     0,
-    [_rI, _rN, _uI, _lBR],
-    [0, 0, 0, 1]
+    [_rI, _rN, _rT, _uI, _lBR],
+    [0, 0, 0, 0, 1]
+];
+var VulnerablePackage$ = [3, n0, _VP,
+    0,
+    [_arc, _ep, _fP, _n, _pM, _rel, _sLH, _v, _fIV],
+    [0, 1, 0, 0, 0, 0, 0, 0, 0]
+];
+var AssociatedRepositoryList = [1, n0, _ARL,
+    0, () => AssociatedRepository$
+];
+var CvssScoreAdjustmentList = [1, n0, _CSAL,
+    0, () => CvssScoreAdjustment$
+];
+var CvssScoreList = [1, n0, _CSL,
+    0, () => CvssScore$
+];
+var EntitledImageDetailList = [1, n0, _EIDL,
+    0, () => EntitledImageDetail$
+];
+var EntitledImageTagDetailList = [1, n0, _EITDL,
+    0, () => EntitledImageTagDetail$
+];
+var EntitledRepositoryList = [1, n0, _ERL,
+    0, () => EntitledRepository$
 ];
 var ImageDetailList = [1, n0, _IDL,
     0, () => ImageDetail$
@@ -1136,6 +1782,9 @@ var ImageFailureList = [1, n0, _IFL,
 var ImageIdentifierList = [1, n0, _IIL,
     0, () => ImageIdentifier$
 ];
+var ImageScanFindingList = [1, n0, _ISFL,
+    0, () => ImageScanFinding$
+];
 var ImageTagDetailList = [1, n0, _ITDL,
     0, () => ImageTagDetail$
 ];
@@ -1144,6 +1793,12 @@ var LayerFailureList = [1, n0, _LFL,
 ];
 var LayerList = [1, n0, _LL,
     0, () => Layer$
+];
+var PremiumRepositoryList = [1, n0, _PRL,
+    0, () => PremiumRepository$
+];
+var PublisherReportList = [1, n0, _PRLu,
+    0, () => PublisherReport$
 ];
 var RegistryAliasList = [1, n0, _RAL,
     0, () => RegistryAlias$
@@ -1154,8 +1809,17 @@ var RegistryList = [1, n0, _RL,
 var RepositoryList = [1, n0, _RLe,
     0, () => Repository$
 ];
+var ResourceList = [1, n0, _RLes,
+    0, () => Resource$
+];
 var TagList = [1, n0, _TL,
     0, () => Tag$
+];
+var VulnerablePackagesList = [1, n0, _VPL,
+    0, () => VulnerablePackage$
+];
+var AssociateRepositories$ = [9, n0, _ARs,
+    0, () => AssociateRepositoriesRequest$, () => AssociateRepositoriesResponse$
 ];
 var BatchCheckLayerAvailability$ = [9, n0, _BCLA,
     0, () => BatchCheckLayerAvailabilityRequest$, () => BatchCheckLayerAvailabilityResponse$
@@ -1166,8 +1830,17 @@ var BatchDeleteImage$ = [9, n0, _BDI,
 var CompleteLayerUpload$ = [9, n0, _CLU,
     0, () => CompleteLayerUploadRequest$, () => CompleteLayerUploadResponse$
 ];
+var CreatePremiumRepository$ = [9, n0, _CPR,
+    0, () => CreatePremiumRepositoryRequest$, () => CreatePremiumRepositoryResponse$
+];
 var CreateRepository$ = [9, n0, _CR,
     0, () => CreateRepositoryRequest$, () => CreateRepositoryResponse$
+];
+var DeletePremiumRepository$ = [9, n0, _DPR,
+    0, () => DeletePremiumRepositoryRequest$, () => DeletePremiumRepositoryResponse$
+];
+var DeletePremiumRepositoryPolicy$ = [9, n0, _DPRP,
+    0, () => DeletePremiumRepositoryPolicyRequest$, () => DeletePremiumRepositoryPolicyResponse$
 ];
 var DeleteRepository$ = [9, n0, _DR,
     0, () => DeleteRepositoryRequest$, () => DeleteRepositoryResponse$
@@ -1175,11 +1848,26 @@ var DeleteRepository$ = [9, n0, _DR,
 var DeleteRepositoryPolicy$ = [9, n0, _DRP,
     0, () => DeleteRepositoryPolicyRequest$, () => DeleteRepositoryPolicyResponse$
 ];
+var DescribeEntitledImages$ = [9, n0, _DEI,
+    0, () => DescribeEntitledImagesRequest$, () => DescribeEntitledImagesResponse$
+];
+var DescribeEntitledImageTags$ = [9, n0, _DEIT,
+    0, () => DescribeEntitledImageTagsRequest$, () => DescribeEntitledImageTagsResponse$
+];
+var DescribeEntitledRepositories$ = [9, n0, _DER,
+    0, () => DescribeEntitledRepositoriesRequest$, () => DescribeEntitledRepositoriesResponse$
+];
 var DescribeImages$ = [9, n0, _DI,
     0, () => DescribeImagesRequest$, () => DescribeImagesResponse$
 ];
+var DescribeImageScanFindings$ = [9, n0, _DISF,
+    0, () => DescribeImageScanFindingsRequest$, () => DescribeImageScanFindingsResponse$
+];
 var DescribeImageTags$ = [9, n0, _DIT,
     0, () => DescribeImageTagsRequest$, () => DescribeImageTagsResponse$
+];
+var DescribePremiumRepositories$ = [9, n0, _DPRe,
+    0, () => DescribePremiumRepositoriesRequest$, () => DescribePremiumRepositoriesResponse$
 ];
 var DescribeRegistries$ = [9, n0, _DRe,
     0, () => DescribeRegistriesRequest$, () => DescribeRegistriesResponse$
@@ -1187,8 +1875,20 @@ var DescribeRegistries$ = [9, n0, _DRe,
 var DescribeRepositories$ = [9, n0, _DRes,
     0, () => DescribeRepositoriesRequest$, () => DescribeRepositoriesResponse$
 ];
+var DisassociateRepositories$ = [9, n0, _DRi,
+    0, () => DisassociateRepositoriesRequest$, () => DisassociateRepositoriesResponse$
+];
 var GetAuthorizationToken$ = [9, n0, _GAT,
     0, () => GetAuthorizationTokenRequest$, () => GetAuthorizationTokenResponse$
+];
+var GetDownloadUrlForPublisherReport$ = [9, n0, _GDUFPR,
+    0, () => GetDownloadUrlForPublisherReportRequest$, () => GetDownloadUrlForPublisherReportResponse$
+];
+var GetPremiumRepositoryCatalogData$ = [9, n0, _GPRCD,
+    0, () => GetPremiumRepositoryCatalogDataRequest$, () => GetPremiumRepositoryCatalogDataResponse$
+];
+var GetPremiumRepositoryPolicy$ = [9, n0, _GPRP,
+    0, () => GetPremiumRepositoryPolicyRequest$, () => GetPremiumRepositoryPolicyResponse$
 ];
 var GetRegistryCatalogData$ = [9, n0, _GRCD,
     0, () => GetRegistryCatalogDataRequest$, () => GetRegistryCatalogDataResponse$
@@ -1202,11 +1902,20 @@ var GetRepositoryPolicy$ = [9, n0, _GRP,
 var InitiateLayerUpload$ = [9, n0, _ILU,
     0, () => InitiateLayerUploadRequest$, () => InitiateLayerUploadResponse$
 ];
+var ListPublisherReports$ = [9, n0, _LPR,
+    0, () => ListPublisherReportsRequest$, () => ListPublisherReportsResponse$
+];
 var ListTagsForResource$ = [9, n0, _LTFR,
     0, () => ListTagsForResourceRequest$, () => ListTagsForResourceResponse$
 ];
 var PutImage$ = [9, n0, _PI,
     0, () => PutImageRequest$, () => PutImageResponse$
+];
+var PutPremiumRepositoryCatalogData$ = [9, n0, _PPRCD,
+    0, () => PutPremiumRepositoryCatalogDataRequest$, () => PutPremiumRepositoryCatalogDataResponse$
+];
+var PutPremiumRepositoryProducts$ = [9, n0, _PPRP,
+    0, () => PutPremiumRepositoryProductsRequest$, () => PutPremiumRepositoryProductsResponse$
 ];
 var PutRegistryCatalogData$ = [9, n0, _PRCD,
     0, () => PutRegistryCatalogDataRequest$, () => PutRegistryCatalogDataResponse$
@@ -1214,8 +1923,17 @@ var PutRegistryCatalogData$ = [9, n0, _PRCD,
 var PutRepositoryCatalogData$ = [9, n0, _PRCDu,
     0, () => PutRepositoryCatalogDataRequest$, () => PutRepositoryCatalogDataResponse$
 ];
+var SetImageStatus$ = [9, n0, _SIS,
+    0, () => SetImageStatusRequest$, () => SetImageStatusResponse$
+];
+var SetPremiumRepositoryPolicy$ = [9, n0, _SPRP,
+    0, () => SetPremiumRepositoryPolicyRequest$, () => SetPremiumRepositoryPolicyResponse$
+];
 var SetRepositoryPolicy$ = [9, n0, _SRP,
     0, () => SetRepositoryPolicyRequest$, () => SetRepositoryPolicyResponse$
+];
+var SetRepositoryState$ = [9, n0, _SRS,
+    0, () => SetRepositoryStateRequest$, () => SetRepositoryStateResponse$
 ];
 var TagResource$ = [9, n0, _TR,
     0, () => TagResourceRequest$, () => TagResourceResponse$
@@ -1379,6 +2097,9 @@ const command = makeBuilder(commonParams, "SpencerFrontendService", "ECRPUBLICCl
 const _ep0 = {};
 const _mw0 = (Command, cs, config, o) => [];
 
+class AssociateRepositoriesCommand extends command(_ep0, _mw0, "AssociateRepositories", AssociateRepositories$) {
+}
+
 class BatchCheckLayerAvailabilityCommand extends command(_ep0, _mw0, "BatchCheckLayerAvailability", BatchCheckLayerAvailability$) {
 }
 
@@ -1388,7 +2109,16 @@ class BatchDeleteImageCommand extends command(_ep0, _mw0, "BatchDeleteImage", Ba
 class CompleteLayerUploadCommand extends command(_ep0, _mw0, "CompleteLayerUpload", CompleteLayerUpload$) {
 }
 
+class CreatePremiumRepositoryCommand extends command(_ep0, _mw0, "CreatePremiumRepository", CreatePremiumRepository$) {
+}
+
 class CreateRepositoryCommand extends command(_ep0, _mw0, "CreateRepository", CreateRepository$) {
+}
+
+class DeletePremiumRepositoryCommand extends command(_ep0, _mw0, "DeletePremiumRepository", DeletePremiumRepository$) {
+}
+
+class DeletePremiumRepositoryPolicyCommand extends command(_ep0, _mw0, "DeletePremiumRepositoryPolicy", DeletePremiumRepositoryPolicy$) {
 }
 
 class DeleteRepositoryCommand extends command(_ep0, _mw0, "DeleteRepository", DeleteRepository$) {
@@ -1397,10 +2127,25 @@ class DeleteRepositoryCommand extends command(_ep0, _mw0, "DeleteRepository", De
 class DeleteRepositoryPolicyCommand extends command(_ep0, _mw0, "DeleteRepositoryPolicy", DeleteRepositoryPolicy$) {
 }
 
+class DescribeEntitledImagesCommand extends command(_ep0, _mw0, "DescribeEntitledImages", DescribeEntitledImages$) {
+}
+
+class DescribeEntitledImageTagsCommand extends command(_ep0, _mw0, "DescribeEntitledImageTags", DescribeEntitledImageTags$) {
+}
+
+class DescribeEntitledRepositoriesCommand extends command(_ep0, _mw0, "DescribeEntitledRepositories", DescribeEntitledRepositories$) {
+}
+
+class DescribeImageScanFindingsCommand extends command(_ep0, _mw0, "DescribeImageScanFindings", DescribeImageScanFindings$) {
+}
+
 class DescribeImagesCommand extends command(_ep0, _mw0, "DescribeImages", DescribeImages$) {
 }
 
 class DescribeImageTagsCommand extends command(_ep0, _mw0, "DescribeImageTags", DescribeImageTags$) {
+}
+
+class DescribePremiumRepositoriesCommand extends command(_ep0, _mw0, "DescribePremiumRepositories", DescribePremiumRepositories$) {
 }
 
 class DescribeRegistriesCommand extends command(_ep0, _mw0, "DescribeRegistries", DescribeRegistries$) {
@@ -1409,7 +2154,19 @@ class DescribeRegistriesCommand extends command(_ep0, _mw0, "DescribeRegistries"
 class DescribeRepositoriesCommand extends command(_ep0, _mw0, "DescribeRepositories", DescribeRepositories$) {
 }
 
+class DisassociateRepositoriesCommand extends command(_ep0, _mw0, "DisassociateRepositories", DisassociateRepositories$) {
+}
+
 class GetAuthorizationTokenCommand extends command(_ep0, _mw0, "GetAuthorizationToken", GetAuthorizationToken$) {
+}
+
+class GetDownloadUrlForPublisherReportCommand extends command(_ep0, _mw0, "GetDownloadUrlForPublisherReport", GetDownloadUrlForPublisherReport$) {
+}
+
+class GetPremiumRepositoryCatalogDataCommand extends command(_ep0, _mw0, "GetPremiumRepositoryCatalogData", GetPremiumRepositoryCatalogData$) {
+}
+
+class GetPremiumRepositoryPolicyCommand extends command(_ep0, _mw0, "GetPremiumRepositoryPolicy", GetPremiumRepositoryPolicy$) {
 }
 
 class GetRegistryCatalogDataCommand extends command(_ep0, _mw0, "GetRegistryCatalogData", GetRegistryCatalogData$) {
@@ -1424,10 +2181,19 @@ class GetRepositoryPolicyCommand extends command(_ep0, _mw0, "GetRepositoryPolic
 class InitiateLayerUploadCommand extends command(_ep0, _mw0, "InitiateLayerUpload", InitiateLayerUpload$) {
 }
 
+class ListPublisherReportsCommand extends command(_ep0, _mw0, "ListPublisherReports", ListPublisherReports$) {
+}
+
 class ListTagsForResourceCommand extends command(_ep0, _mw0, "ListTagsForResource", ListTagsForResource$) {
 }
 
 class PutImageCommand extends command(_ep0, _mw0, "PutImage", PutImage$) {
+}
+
+class PutPremiumRepositoryCatalogDataCommand extends command(_ep0, _mw0, "PutPremiumRepositoryCatalogData", PutPremiumRepositoryCatalogData$) {
+}
+
+class PutPremiumRepositoryProductsCommand extends command(_ep0, _mw0, "PutPremiumRepositoryProducts", PutPremiumRepositoryProducts$) {
 }
 
 class PutRegistryCatalogDataCommand extends command(_ep0, _mw0, "PutRegistryCatalogData", PutRegistryCatalogData$) {
@@ -1436,7 +2202,16 @@ class PutRegistryCatalogDataCommand extends command(_ep0, _mw0, "PutRegistryCata
 class PutRepositoryCatalogDataCommand extends command(_ep0, _mw0, "PutRepositoryCatalogData", PutRepositoryCatalogData$) {
 }
 
+class SetImageStatusCommand extends command(_ep0, _mw0, "SetImageStatus", SetImageStatus$) {
+}
+
+class SetPremiumRepositoryPolicyCommand extends command(_ep0, _mw0, "SetPremiumRepositoryPolicy", SetPremiumRepositoryPolicy$) {
+}
+
 class SetRepositoryPolicyCommand extends command(_ep0, _mw0, "SetRepositoryPolicy", SetRepositoryPolicy$) {
+}
+
+class SetRepositoryStateCommand extends command(_ep0, _mw0, "SetRepositoryState", SetRepositoryState$) {
 }
 
 class TagResourceCommand extends command(_ep0, _mw0, "TagResource", TagResource$) {
@@ -1448,49 +2223,178 @@ class UntagResourceCommand extends command(_ep0, _mw0, "UntagResource", UntagRes
 class UploadLayerPartCommand extends command(_ep0, _mw0, "UploadLayerPart", UploadLayerPart$) {
 }
 
+const paginateDescribeEntitledImages = createPaginator(ECRPUBLICClient, DescribeEntitledImagesCommand, "nextToken", "nextToken", "maxResults");
+
+const paginateDescribeEntitledImageTags = createPaginator(ECRPUBLICClient, DescribeEntitledImageTagsCommand, "nextToken", "nextToken", "maxResults");
+
+const paginateDescribeEntitledRepositories = createPaginator(ECRPUBLICClient, DescribeEntitledRepositoriesCommand, "nextToken", "nextToken", "maxResults");
+
+const paginateDescribeImageScanFindings = createPaginator(ECRPUBLICClient, DescribeImageScanFindingsCommand, "nextToken", "nextToken", "maxResults");
+
 const paginateDescribeImages = createPaginator(ECRPUBLICClient, DescribeImagesCommand, "nextToken", "nextToken", "maxResults");
 
 const paginateDescribeImageTags = createPaginator(ECRPUBLICClient, DescribeImageTagsCommand, "nextToken", "nextToken", "maxResults");
+
+const paginateDescribePremiumRepositories = createPaginator(ECRPUBLICClient, DescribePremiumRepositoriesCommand, "nextToken", "nextToken", "maxResults");
 
 const paginateDescribeRegistries = createPaginator(ECRPUBLICClient, DescribeRegistriesCommand, "nextToken", "nextToken", "maxResults");
 
 const paginateDescribeRepositories = createPaginator(ECRPUBLICClient, DescribeRepositoriesCommand, "nextToken", "nextToken", "maxResults");
 
+const paginateListPublisherReports = createPaginator(ECRPUBLICClient, ListPublisherReportsCommand, "nextToken", "nextToken", "maxResults");
+
+const checkState = async (client, input) => {
+    let reason;
+    try {
+        let result = await client.send(new DescribeImageScanFindingsCommand(input));
+        reason = result;
+        try {
+            const returnComparator = () => {
+                return result.imageScanStatus.status;
+            };
+            if (returnComparator() === "COMPLETE") {
+                return { state: WaiterState.SUCCESS, reason };
+            }
+        }
+        catch (e) { }
+        try {
+            const returnComparator = () => {
+                return result.imageScanStatus.status;
+            };
+            if (returnComparator() === "ACTIVE") {
+                return { state: WaiterState.SUCCESS, reason };
+            }
+        }
+        catch (e) { }
+        try {
+            const returnComparator = () => {
+                return result.imageScanStatus.status;
+            };
+            if (returnComparator() === "FAILED") {
+                return { state: WaiterState.FAILURE, reason };
+            }
+        }
+        catch (e) { }
+        try {
+            const returnComparator = () => {
+                return result.imageScanStatus.status;
+            };
+            if (returnComparator() === "UNSUPPORTED_IMAGE") {
+                return { state: WaiterState.FAILURE, reason };
+            }
+        }
+        catch (e) { }
+        try {
+            const returnComparator = () => {
+                return result.imageScanStatus.status;
+            };
+            if (returnComparator() === "SCAN_ELIGIBILITY_EXPIRED") {
+                return { state: WaiterState.FAILURE, reason };
+            }
+        }
+        catch (e) { }
+        try {
+            const returnComparator = () => {
+                return result.imageScanStatus.status;
+            };
+            if (returnComparator() === "FINDINGS_UNAVAILABLE") {
+                return { state: WaiterState.FAILURE, reason };
+            }
+        }
+        catch (e) { }
+    }
+    catch (exception) {
+        reason = exception;
+        if (exception.name === "ScanNotFoundException") {
+            return { state: WaiterState.RETRY, reason };
+        }
+    }
+    return { state: WaiterState.RETRY, reason };
+};
+const waitForImageScanComplete = async (params, input) => {
+    const serviceDefaults = { minDelay: 10, maxDelay: 120 };
+    return createWaiter({ ...serviceDefaults, ...params }, input, checkState);
+};
+const waitUntilImageScanComplete = async (params, input) => {
+    const serviceDefaults = { minDelay: 10, maxDelay: 120 };
+    const result = await createWaiter({ ...serviceDefaults, ...params }, input, checkState);
+    return checkExceptions(result);
+};
+
 const commands = {
+    AssociateRepositoriesCommand,
     BatchCheckLayerAvailabilityCommand,
     BatchDeleteImageCommand,
     CompleteLayerUploadCommand,
+    CreatePremiumRepositoryCommand,
     CreateRepositoryCommand,
+    DeletePremiumRepositoryCommand,
+    DeletePremiumRepositoryPolicyCommand,
     DeleteRepositoryCommand,
     DeleteRepositoryPolicyCommand,
+    DescribeEntitledImagesCommand,
+    DescribeEntitledImageTagsCommand,
+    DescribeEntitledRepositoriesCommand,
     DescribeImagesCommand,
+    DescribeImageScanFindingsCommand,
     DescribeImageTagsCommand,
+    DescribePremiumRepositoriesCommand,
     DescribeRegistriesCommand,
     DescribeRepositoriesCommand,
+    DisassociateRepositoriesCommand,
     GetAuthorizationTokenCommand,
+    GetDownloadUrlForPublisherReportCommand,
+    GetPremiumRepositoryCatalogDataCommand,
+    GetPremiumRepositoryPolicyCommand,
     GetRegistryCatalogDataCommand,
     GetRepositoryCatalogDataCommand,
     GetRepositoryPolicyCommand,
     InitiateLayerUploadCommand,
+    ListPublisherReportsCommand,
     ListTagsForResourceCommand,
     PutImageCommand,
+    PutPremiumRepositoryCatalogDataCommand,
+    PutPremiumRepositoryProductsCommand,
     PutRegistryCatalogDataCommand,
     PutRepositoryCatalogDataCommand,
+    SetImageStatusCommand,
+    SetPremiumRepositoryPolicyCommand,
     SetRepositoryPolicyCommand,
+    SetRepositoryStateCommand,
     TagResourceCommand,
     UntagResourceCommand,
     UploadLayerPartCommand,
 };
 const paginators = {
+    paginateDescribeEntitledImages,
+    paginateDescribeEntitledImageTags,
+    paginateDescribeEntitledRepositories,
     paginateDescribeImages,
+    paginateDescribeImageScanFindings,
     paginateDescribeImageTags,
+    paginateDescribePremiumRepositories,
     paginateDescribeRegistries,
     paginateDescribeRepositories,
+    paginateListPublisherReports,
+};
+const waiters = {
+    waitUntilImageScanComplete,
 };
 class ECRPUBLIC extends ECRPUBLICClient {
 }
-createAggregatedClient(commands, ECRPUBLIC, { paginators });
+createAggregatedClient(commands, ECRPUBLIC, { paginators, waiters });
 
+const RepositoryType = {
+    FREE: "FREE",
+    PREMIUM: "PREMIUM",
+};
+const RepositoryBadge = {
+    CIS: "CIS",
+    FIPS: "FIPS",
+    SBOM: "SBOM",
+    SIGNED: "SIGNED",
+    STIG: "STIG",
+};
 const LayerFailureCode = {
     InvalidLayerDigest: "InvalidLayerDigest",
     MissingLayerDigest: "MissingLayerDigest",
@@ -1500,6 +2404,7 @@ const LayerAvailability = {
     UNAVAILABLE: "UNAVAILABLE",
 };
 const ImageFailureCode = {
+    ImageNotEligibleForDeletion: "ImageNotEligibleForDeletion",
     ImageNotFound: "ImageNotFound",
     ImageReferencedByManifestList: "ImageReferencedByManifestList",
     ImageTagDoesNotMatchDigest: "ImageTagDoesNotMatchDigest",
@@ -1508,12 +2413,76 @@ const ImageFailureCode = {
     KmsError: "KmsError",
     MissingDigestAndTag: "MissingDigestAndTag",
 };
+const RepositoryCategory = {
+    AI_ML: "AI_ML",
+    APPLICATION_RUNTIMES: "APPLICATION_RUNTIMES",
+    BASE_IMAGES: "BASE_IMAGES",
+    CI_CD_TOOLS: "CI_CD_TOOLS",
+    DATABASES: "DATABASES",
+    KUBERNETES_EXTENSIONS: "KUBERNETES_EXTENSIONS",
+    MONITORING: "MONITORING",
+    NETWORKING: "NETWORKING",
+    SECURITY: "SECURITY",
+    STREAMING: "STREAMING",
+    WEB_SERVERS: "WEB_SERVERS",
+};
+const RepositoryArtifactType = {
+    HELM: "HELM",
+    IMAGE: "IMAGE",
+};
+const RepositoryState = {
+    AVAILABLE: "AVAILABLE",
+    DRAFT: "DRAFT",
+    HIDDEN: "HIDDEN",
+};
+const ImageStatus = {
+    ACTIVE: "ACTIVE",
+    DEPRECATED: "DEPRECATED",
+};
+const FindingSeverity = {
+    CRITICAL: "CRITICAL",
+    HIGH: "HIGH",
+    INFORMATIONAL: "INFORMATIONAL",
+    LOW: "LOW",
+    MEDIUM: "MEDIUM",
+    UNDEFINED: "UNDEFINED",
+};
+const ScanStatus = {
+    ACTIVE: "ACTIVE",
+    COMPLETE: "COMPLETE",
+    FAILED: "FAILED",
+    FINDINGS_UNAVAILABLE: "FINDINGS_UNAVAILABLE",
+    PENDING: "PENDING",
+    SCAN_ELIGIBILITY_EXPIRED: "SCAN_ELIGIBILITY_EXPIRED",
+    UNSUPPORTED_IMAGE: "UNSUPPORTED_IMAGE",
+};
 const RegistryAliasStatus = {
     ACTIVE: "ACTIVE",
     PENDING: "PENDING",
     REJECTED: "REJECTED",
 };
+const RegistryPremiumStatus = {
+    DISABLED: "DISABLED",
+    ENABLED: "ENABLED",
+};
+const PublisherReportGranularity = {
+    MONTHLY: "MONTHLY",
+    WEEKLY: "WEEKLY",
+};
+const PublisherReportType = {
+    SUMMARY: "SUMMARY",
+    TRENDS: "TRENDS",
+};
 
+__webpack_unused_export__ = AssociateRepositories$;
+__webpack_unused_export__ = AssociateRepositoriesCommand;
+__webpack_unused_export__ = AssociateRepositoriesRequest$;
+__webpack_unused_export__ = AssociateRepositoriesResponse$;
+__webpack_unused_export__ = AssociatedRepository$;
+__webpack_unused_export__ = AssociationAlreadyExistsException;
+__webpack_unused_export__ = AssociationAlreadyExistsException$;
+__webpack_unused_export__ = AssociationNotFoundException;
+__webpack_unused_export__ = AssociationNotFoundException$;
 __webpack_unused_export__ = AuthorizationData$;
 __webpack_unused_export__ = BatchCheckLayerAvailability$;
 __webpack_unused_export__ = BatchCheckLayerAvailabilityCommand;
@@ -1527,10 +2496,28 @@ __webpack_unused_export__ = CompleteLayerUpload$;
 __webpack_unused_export__ = CompleteLayerUploadCommand;
 __webpack_unused_export__ = CompleteLayerUploadRequest$;
 __webpack_unused_export__ = CompleteLayerUploadResponse$;
+__webpack_unused_export__ = ConflictException;
+__webpack_unused_export__ = ConflictException$;
+__webpack_unused_export__ = ContainerImageDetails$;
+__webpack_unused_export__ = CreatePremiumRepository$;
+__webpack_unused_export__ = CreatePremiumRepositoryCommand;
+__webpack_unused_export__ = CreatePremiumRepositoryRequest$;
+__webpack_unused_export__ = CreatePremiumRepositoryResponse$;
 __webpack_unused_export__ = CreateRepository$;
 __webpack_unused_export__ = CreateRepositoryCommand;
 __webpack_unused_export__ = CreateRepositoryRequest$;
 __webpack_unused_export__ = CreateRepositoryResponse$;
+__webpack_unused_export__ = CvssScore$;
+__webpack_unused_export__ = CvssScoreAdjustment$;
+__webpack_unused_export__ = CvssScoreDetails$;
+__webpack_unused_export__ = DeletePremiumRepository$;
+__webpack_unused_export__ = DeletePremiumRepositoryCommand;
+__webpack_unused_export__ = DeletePremiumRepositoryPolicy$;
+__webpack_unused_export__ = DeletePremiumRepositoryPolicyCommand;
+__webpack_unused_export__ = DeletePremiumRepositoryPolicyRequest$;
+__webpack_unused_export__ = DeletePremiumRepositoryPolicyResponse$;
+__webpack_unused_export__ = DeletePremiumRepositoryRequest$;
+__webpack_unused_export__ = DeletePremiumRepositoryResponse$;
 __webpack_unused_export__ = DeleteRepository$;
 __webpack_unused_export__ = DeleteRepositoryCommand;
 __webpack_unused_export__ = DeleteRepositoryPolicy$;
@@ -1539,6 +2526,24 @@ __webpack_unused_export__ = DeleteRepositoryPolicyRequest$;
 __webpack_unused_export__ = DeleteRepositoryPolicyResponse$;
 __webpack_unused_export__ = DeleteRepositoryRequest$;
 __webpack_unused_export__ = DeleteRepositoryResponse$;
+__webpack_unused_export__ = DeletionNotAllowedException;
+__webpack_unused_export__ = DeletionNotAllowedException$;
+__webpack_unused_export__ = DescribeEntitledImageTags$;
+__webpack_unused_export__ = DescribeEntitledImageTagsCommand;
+__webpack_unused_export__ = DescribeEntitledImageTagsRequest$;
+__webpack_unused_export__ = DescribeEntitledImageTagsResponse$;
+__webpack_unused_export__ = DescribeEntitledImages$;
+__webpack_unused_export__ = DescribeEntitledImagesCommand;
+__webpack_unused_export__ = DescribeEntitledImagesRequest$;
+__webpack_unused_export__ = DescribeEntitledImagesResponse$;
+__webpack_unused_export__ = DescribeEntitledRepositories$;
+__webpack_unused_export__ = DescribeEntitledRepositoriesCommand;
+__webpack_unused_export__ = DescribeEntitledRepositoriesRequest$;
+__webpack_unused_export__ = DescribeEntitledRepositoriesResponse$;
+__webpack_unused_export__ = DescribeImageScanFindings$;
+__webpack_unused_export__ = DescribeImageScanFindingsCommand;
+__webpack_unused_export__ = DescribeImageScanFindingsRequest$;
+__webpack_unused_export__ = DescribeImageScanFindingsResponse$;
 __webpack_unused_export__ = DescribeImageTags$;
 __webpack_unused_export__ = DescribeImageTagsCommand;
 __webpack_unused_export__ = DescribeImageTagsRequest$;
@@ -1547,6 +2552,10 @@ __webpack_unused_export__ = DescribeImages$;
 __webpack_unused_export__ = DescribeImagesCommand;
 __webpack_unused_export__ = DescribeImagesRequest$;
 __webpack_unused_export__ = DescribeImagesResponse$;
+__webpack_unused_export__ = DescribePremiumRepositories$;
+__webpack_unused_export__ = DescribePremiumRepositoriesCommand;
+__webpack_unused_export__ = DescribePremiumRepositoriesRequest$;
+__webpack_unused_export__ = DescribePremiumRepositoriesResponse$;
 __webpack_unused_export__ = DescribeRegistries$;
 __webpack_unused_export__ = DescribeRegistriesCommand;
 __webpack_unused_export__ = DescribeRegistriesRequest$;
@@ -1555,16 +2564,38 @@ __webpack_unused_export__ = DescribeRepositories$;
 __webpack_unused_export__ = DescribeRepositoriesCommand;
 __webpack_unused_export__ = DescribeRepositoriesRequest$;
 __webpack_unused_export__ = DescribeRepositoriesResponse$;
+__webpack_unused_export__ = DisassociateRepositories$;
+__webpack_unused_export__ = DisassociateRepositoriesCommand;
+__webpack_unused_export__ = DisassociateRepositoriesRequest$;
+__webpack_unused_export__ = DisassociateRepositoriesResponse$;
 __webpack_unused_export__ = ECRPUBLIC;
-exports.Rr = ECRPUBLICClient;
+exports.RrL = ECRPUBLICClient;
 __webpack_unused_export__ = ECRPUBLICServiceException;
 __webpack_unused_export__ = ECRPUBLICServiceException$;
 __webpack_unused_export__ = EmptyUploadException;
 __webpack_unused_export__ = EmptyUploadException$;
+__webpack_unused_export__ = EntitledImageDetail$;
+__webpack_unused_export__ = EntitledImageTagDetail$;
+__webpack_unused_export__ = EntitledRepository$;
+__webpack_unused_export__ = EntitlementNotFoundException;
+__webpack_unused_export__ = EntitlementNotFoundException$;
+__webpack_unused_export__ = FindingSeverity;
 __webpack_unused_export__ = GetAuthorizationToken$;
-exports.Eu = GetAuthorizationTokenCommand;
+exports.Eu6 = GetAuthorizationTokenCommand;
 __webpack_unused_export__ = GetAuthorizationTokenRequest$;
 __webpack_unused_export__ = GetAuthorizationTokenResponse$;
+__webpack_unused_export__ = GetDownloadUrlForPublisherReport$;
+__webpack_unused_export__ = GetDownloadUrlForPublisherReportCommand;
+__webpack_unused_export__ = GetDownloadUrlForPublisherReportRequest$;
+__webpack_unused_export__ = GetDownloadUrlForPublisherReportResponse$;
+__webpack_unused_export__ = GetPremiumRepositoryCatalogData$;
+__webpack_unused_export__ = GetPremiumRepositoryCatalogDataCommand;
+__webpack_unused_export__ = GetPremiumRepositoryCatalogDataRequest$;
+__webpack_unused_export__ = GetPremiumRepositoryCatalogDataResponse$;
+__webpack_unused_export__ = GetPremiumRepositoryPolicy$;
+__webpack_unused_export__ = GetPremiumRepositoryPolicyCommand;
+__webpack_unused_export__ = GetPremiumRepositoryPolicyRequest$;
+__webpack_unused_export__ = GetPremiumRepositoryPolicyResponse$;
 __webpack_unused_export__ = GetRegistryCatalogData$;
 __webpack_unused_export__ = GetRegistryCatalogDataCommand;
 __webpack_unused_export__ = GetRegistryCatalogDataRequest$;
@@ -1588,6 +2619,10 @@ __webpack_unused_export__ = ImageFailureCode;
 __webpack_unused_export__ = ImageIdentifier$;
 __webpack_unused_export__ = ImageNotFoundException;
 __webpack_unused_export__ = ImageNotFoundException$;
+__webpack_unused_export__ = ImageScanFinding$;
+__webpack_unused_export__ = ImageScanFindings$;
+__webpack_unused_export__ = ImageScanStatus$;
+__webpack_unused_export__ = ImageStatus;
 __webpack_unused_export__ = ImageTagAlreadyExistsException;
 __webpack_unused_export__ = ImageTagAlreadyExistsException$;
 __webpack_unused_export__ = ImageTagDetail$;
@@ -1615,14 +2650,34 @@ __webpack_unused_export__ = LayersNotFoundException;
 __webpack_unused_export__ = LayersNotFoundException$;
 __webpack_unused_export__ = LimitExceededException;
 __webpack_unused_export__ = LimitExceededException$;
+__webpack_unused_export__ = ListPublisherReports$;
+__webpack_unused_export__ = ListPublisherReportsCommand;
+__webpack_unused_export__ = ListPublisherReportsRequest$;
+__webpack_unused_export__ = ListPublisherReportsResponse$;
 __webpack_unused_export__ = ListTagsForResource$;
 __webpack_unused_export__ = ListTagsForResourceCommand;
 __webpack_unused_export__ = ListTagsForResourceRequest$;
 __webpack_unused_export__ = ListTagsForResourceResponse$;
+__webpack_unused_export__ = PackageVulnerabilityDetails$;
+__webpack_unused_export__ = PremiumRepository$;
+__webpack_unused_export__ = PublisherReport$;
+__webpack_unused_export__ = PublisherReportGranularity;
+__webpack_unused_export__ = PublisherReportNotFoundException;
+__webpack_unused_export__ = PublisherReportNotFoundException$;
+__webpack_unused_export__ = PublisherReportPeriod$;
+__webpack_unused_export__ = PublisherReportType;
 __webpack_unused_export__ = PutImage$;
 __webpack_unused_export__ = PutImageCommand;
 __webpack_unused_export__ = PutImageRequest$;
 __webpack_unused_export__ = PutImageResponse$;
+__webpack_unused_export__ = PutPremiumRepositoryCatalogData$;
+__webpack_unused_export__ = PutPremiumRepositoryCatalogDataCommand;
+__webpack_unused_export__ = PutPremiumRepositoryCatalogDataRequest$;
+__webpack_unused_export__ = PutPremiumRepositoryCatalogDataResponse$;
+__webpack_unused_export__ = PutPremiumRepositoryProducts$;
+__webpack_unused_export__ = PutPremiumRepositoryProductsCommand;
+__webpack_unused_export__ = PutPremiumRepositoryProductsRequest$;
+__webpack_unused_export__ = PutPremiumRepositoryProductsResponse$;
 __webpack_unused_export__ = PutRegistryCatalogData$;
 __webpack_unused_export__ = PutRegistryCatalogDataCommand;
 __webpack_unused_export__ = PutRegistryCatalogDataRequest$;
@@ -1631,6 +2686,7 @@ __webpack_unused_export__ = PutRepositoryCatalogData$;
 __webpack_unused_export__ = PutRepositoryCatalogDataCommand;
 __webpack_unused_export__ = PutRepositoryCatalogDataRequest$;
 __webpack_unused_export__ = PutRepositoryCatalogDataResponse$;
+__webpack_unused_export__ = Recommendation$;
 __webpack_unused_export__ = ReferencedImageDetail$;
 __webpack_unused_export__ = ReferencedImagesNotFoundException;
 __webpack_unused_export__ = ReferencedImagesNotFoundException$;
@@ -1640,25 +2696,50 @@ __webpack_unused_export__ = RegistryAliasStatus;
 __webpack_unused_export__ = RegistryCatalogData$;
 __webpack_unused_export__ = RegistryNotFoundException;
 __webpack_unused_export__ = RegistryNotFoundException$;
+__webpack_unused_export__ = RegistryPremiumStatus;
+__webpack_unused_export__ = Remediation$;
 __webpack_unused_export__ = Repository$;
 __webpack_unused_export__ = RepositoryAlreadyExistsException;
 __webpack_unused_export__ = RepositoryAlreadyExistsException$;
+__webpack_unused_export__ = RepositoryArtifactType;
+__webpack_unused_export__ = RepositoryBadge;
 __webpack_unused_export__ = RepositoryCatalogData$;
 __webpack_unused_export__ = RepositoryCatalogDataInput$;
 __webpack_unused_export__ = RepositoryCatalogDataNotFoundException;
 __webpack_unused_export__ = RepositoryCatalogDataNotFoundException$;
+__webpack_unused_export__ = RepositoryCategory;
 __webpack_unused_export__ = RepositoryNotEmptyException;
 __webpack_unused_export__ = RepositoryNotEmptyException$;
 __webpack_unused_export__ = RepositoryNotFoundException;
 __webpack_unused_export__ = RepositoryNotFoundException$;
 __webpack_unused_export__ = RepositoryPolicyNotFoundException;
 __webpack_unused_export__ = RepositoryPolicyNotFoundException$;
+__webpack_unused_export__ = RepositoryState;
+__webpack_unused_export__ = RepositoryType;
+__webpack_unused_export__ = Resource$;
+__webpack_unused_export__ = ResourceDetails$;
+__webpack_unused_export__ = ScanNotFoundException;
+__webpack_unused_export__ = ScanNotFoundException$;
+__webpack_unused_export__ = ScanStatus;
+__webpack_unused_export__ = ScoreDetails$;
 __webpack_unused_export__ = ServerException;
 __webpack_unused_export__ = ServerException$;
+__webpack_unused_export__ = SetImageStatus$;
+__webpack_unused_export__ = SetImageStatusCommand;
+__webpack_unused_export__ = SetImageStatusRequest$;
+__webpack_unused_export__ = SetImageStatusResponse$;
+__webpack_unused_export__ = SetPremiumRepositoryPolicy$;
+__webpack_unused_export__ = SetPremiumRepositoryPolicyCommand;
+__webpack_unused_export__ = SetPremiumRepositoryPolicyRequest$;
+__webpack_unused_export__ = SetPremiumRepositoryPolicyResponse$;
 __webpack_unused_export__ = SetRepositoryPolicy$;
 __webpack_unused_export__ = SetRepositoryPolicyCommand;
 __webpack_unused_export__ = SetRepositoryPolicyRequest$;
 __webpack_unused_export__ = SetRepositoryPolicyResponse$;
+__webpack_unused_export__ = SetRepositoryState$;
+__webpack_unused_export__ = SetRepositoryStateCommand;
+__webpack_unused_export__ = SetRepositoryStateRequest$;
+__webpack_unused_export__ = SetRepositoryStateResponse$;
 __webpack_unused_export__ = Tag$;
 __webpack_unused_export__ = TagResource$;
 __webpack_unused_export__ = TagResourceCommand;
@@ -1678,11 +2759,22 @@ __webpack_unused_export__ = UploadLayerPartRequest$;
 __webpack_unused_export__ = UploadLayerPartResponse$;
 __webpack_unused_export__ = UploadNotFoundException;
 __webpack_unused_export__ = UploadNotFoundException$;
+__webpack_unused_export__ = ValidationException;
+__webpack_unused_export__ = ValidationException$;
+__webpack_unused_export__ = VulnerablePackage$;
 __webpack_unused_export__ = errorTypeRegistries;
+__webpack_unused_export__ = paginateDescribeEntitledImageTags;
+__webpack_unused_export__ = paginateDescribeEntitledImages;
+__webpack_unused_export__ = paginateDescribeEntitledRepositories;
+__webpack_unused_export__ = paginateDescribeImageScanFindings;
 __webpack_unused_export__ = paginateDescribeImageTags;
 __webpack_unused_export__ = paginateDescribeImages;
+__webpack_unused_export__ = paginateDescribePremiumRepositories;
 __webpack_unused_export__ = paginateDescribeRegistries;
 __webpack_unused_export__ = paginateDescribeRepositories;
+__webpack_unused_export__ = paginateListPublisherReports;
+__webpack_unused_export__ = waitForImageScanComplete;
+__webpack_unused_export__ = waitUntilImageScanComplete;
 
 
 /***/ }),
@@ -71209,7 +72301,15 @@ function configureProxy(httpProxy) {
       proxyToSet = proxyFromEnv;
     }
 
-    return new HttpsProxyAgent(proxyToSet);
+    const agent = new HttpsProxyAgent(proxyToSet);
+    // Only an established tunnel (HTTP 200) may carry the request.
+    agent.on('proxyConnect', ({ statusCode }, request) => {
+      if (statusCode === 200) return;
+      const host = String(request.getHeader('host') || request.host || 'unknown');
+      const target = host.includes(':') ? host : `${host}:443`;
+      request.destroy(new Error(`Proxy CONNECT to ${target} failed with HTTP ${statusCode}`));
+    });
+    return agent;
   }
   return null;
 }
@@ -71344,7 +72444,7 @@ async function getEcrGlobalAuthTokenWrapper(registryIds, httpsProxyAgent) {
 }
 
 async function getEcrPublicAuthTokenWrapper(authTokenRequest, httpsProxyAgent) {
-  const ecrPublicClient = new client_ecr_public_dist_cjs/* ECRPUBLICClient */.Rr({
+  const ecrPublicClient = new client_ecr_public_dist_cjs/* ECRPUBLICClient */.RrL({
     customUserAgent: ECR_LOGIN_GITHUB_ACTION_USER_AGENT,
     // Authenticating to ECR Public auth only works in us-east-1
     region: "us-east-1",
@@ -71354,7 +72454,7 @@ async function getEcrPublicAuthTokenWrapper(authTokenRequest, httpsProxyAgent) {
       httpsAgent: httpsProxyAgent
     }),
   });
-  const command = new client_ecr_public_dist_cjs/* GetAuthorizationTokenCommand */.Eu(authTokenRequest);
+  const command = new client_ecr_public_dist_cjs/* GetAuthorizationTokenCommand */.Eu6(authTokenRequest);
   const authTokenResponse = await ecrPublicClient.send(command);
   if (!authTokenResponse) {
     throw new Error('Amazon ECR Public authorization token returned no data');
