@@ -71209,7 +71209,15 @@ function configureProxy(httpProxy) {
       proxyToSet = proxyFromEnv;
     }
 
-    return new HttpsProxyAgent(proxyToSet);
+    const agent = new HttpsProxyAgent(proxyToSet);
+    // Only an established tunnel (HTTP 200) may carry the request.
+    agent.on('proxyConnect', ({ statusCode }, request) => {
+      if (statusCode === 200) return;
+      const host = String(request.getHeader('host') || request.host || 'unknown');
+      const target = host.includes(':') ? host : `${host}:443`;
+      request.destroy(new Error(`Proxy CONNECT to ${target} failed with HTTP ${statusCode}`));
+    });
+    return agent;
   }
   return null;
 }
