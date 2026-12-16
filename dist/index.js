@@ -3775,7 +3775,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.1184.0";
+var version = "3.1188.0";
 var packageInfo = {
 	version: version};
 
@@ -8746,7 +8746,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.1184.0";
+var version = "3.1188.0";
 var packageInfo = {
 	version: version};
 
@@ -16688,7 +16688,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.5";
+var version = "3.998.6";
 var packageInfo = {
 	version: version};
 
@@ -17317,7 +17317,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.5";
+var version = "3.998.6";
 var packageInfo = {
 	version: version};
 
@@ -17928,7 +17928,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.5";
+var version = "3.998.6";
 var packageInfo = {
 	version: version};
 
@@ -18622,7 +18622,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.5";
+var version = "3.998.6";
 var packageInfo = {
 	version: version};
 
@@ -19283,7 +19283,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.5";
+var version = "3.998.6";
 var packageInfo = {
 	version: version};
 
