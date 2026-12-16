@@ -16,7 +16,7 @@ jobs:
 
     - name: Print current build ID
       run: |
-        echo Integration test run: githubactionsamazonecrlogin-VM0j5Qh3DBOo:c7fb6c5d-5e42-4b2a-9ee5-9aed0f6c61d3
+        echo Integration test run: githubactionsamazonecrlogin-VM0j5Qh3DBOo:422d9d3f-63bd-4c3a-aee2-a791662c625c
 
     - name: Configure AWS credentials
       id: configure-aws-credentials-pdx
@@ -28,7 +28,7 @@ jobs:
 
     - name: Login to Amazon ECR
       id: login-ecr
-      uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47
+      uses: aws-actions/amazon-ecr-login@1b7ce5df6b05eea5bb3b3c51f7ae9e35f51fc36c
 
     - name: Tag and push a docker image to Amazon ECR
       env:
@@ -41,7 +41,7 @@ jobs:
         docker push $ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG
 
     - name: Login to Amazon ECR using explicit registry ID
-      uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47
+      uses: aws-actions/amazon-ecr-login@1b7ce5df6b05eea5bb3b3c51f7ae9e35f51fc36c
       with:
         registries: ${{ steps.configure-aws-credentials.outputs.aws-account-id }}
 
@@ -55,7 +55,7 @@ jobs:
 
     - name: Login to Amazon ECR Public
       id: login-ecr-public
-      uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47
+      uses: aws-actions/amazon-ecr-login@1b7ce5df6b05eea5bb3b3c51f7ae9e35f51fc36c
       with:
         registry-type: public
 
