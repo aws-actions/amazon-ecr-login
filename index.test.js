@@ -37,6 +37,7 @@ const ECR_DEFAULT_INPUTS = {
   'registries': '',
   'registry-type': '',
   'ecr-private-token-type': '',
+  'global-token-duration-seconds': '',
   'skip-logout': ''
 };
 
@@ -46,6 +47,7 @@ const ECR_PUBLIC_DEFAULT_INPUTS = {
   'registries': '',
   'registry-type': 'public',
   'ecr-private-token-type': '',
+  'global-token-duration-seconds': '',
   'skip-logout': ''
 };
 
@@ -292,6 +294,89 @@ describe('Login to ECR', () => {
       'docker',
       ['login', '-u', 'AWS', '-p', 'global-token', proxyEndpoint],
       expect.anything());
+  });
+
+  test('does not request a global token duration by default', async () => {
+    core.getInput.mockImplementation(mockGetInput({
+      ...ECR_DEFAULT_INPUTS,
+      'registries': '123456789012',
+      'ecr-private-token-type': 'global-token'
+    }));
+    signinMock.on(CreateBearerTokenCommand).resolves({ accessToken: 'global-token' });
+
+    await run();
+
+    expect(core.setFailed).not.toHaveBeenCalled();
+    expect(signinMock.commandCalls(CreateBearerTokenCommand)).toHaveLength(1);
+    expect(signinMock.commandCalls(CreateBearerTokenCommand)[0].args[0].input.durationSeconds).toBeUndefined();
+  });
+
+  test.each([
+    ['300', 300],
+    ['900', 900],
+    ['43200', 43200]
+  ])('requests a global token valid for %s seconds', async (input, durationSeconds) => {
+    core.getInput.mockImplementation(mockGetInput({
+      ...ECR_DEFAULT_INPUTS,
+      'registries': '123456789012',
+      'ecr-private-token-type': 'global-token',
+      'global-token-duration-seconds': input
+    }));
+    signinMock.on(CreateBearerTokenCommand).resolves({ accessToken: 'global-token' });
+
+    await run();
+
+    expect(core.setFailed).not.toHaveBeenCalled();
+    expect(signinMock.commandCalls(CreateBearerTokenCommand, {
+      grantType: 'client_credentials',
+      resource: 'ecr.amazonaws.com',
+      durationSeconds
+    }, true)).toHaveLength(1);
+    expect(exec.exec).toHaveBeenCalledWith(
+      'docker',
+      ['login', '-u', 'AWS', '-p', 'global-token', 'https://123456789012.dkr.ecr.us-west-2.amazonaws.com'],
+      expect.anything());
+  });
+
+  test.each([
+    ['299', "Invalid input for 'global-token-duration-seconds': the minimum is 300 seconds"],
+    ['15m', "Invalid input for 'global-token-duration-seconds': '15m' is not a whole number of seconds"],
+    ['-600', "Invalid input for 'global-token-duration-seconds': '-600' is not a whole number of seconds"],
+    ['600.5', "Invalid input for 'global-token-duration-seconds': '600.5' is not a whole number of seconds"]
+  ])('rejects global token duration %s', async (input, message) => {
+    core.getInput.mockImplementation(mockGetInput({
+      ...ECR_DEFAULT_INPUTS,
+      'registries': '123456789012',
+      'ecr-private-token-type': 'global-token',
+      'global-token-duration-seconds': input
+    }));
+
+    await run();
+
+    expect(core.setFailed).toHaveBeenCalledWith(message);
+    expect(ecrMock.calls()).toHaveLength(0);
+    expect(signinMock.calls()).toHaveLength(0);
+    expect(exec.exec).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['the default token type', {}],
+    ['regional-token', { 'ecr-private-token-type': 'regional-token' }],
+    ['ECR Public', { 'registry-type': 'public' }]
+  ])('rejects a global token duration with %s', async (name, inputs) => {
+    core.getInput.mockImplementation(mockGetInput({
+      ...ECR_DEFAULT_INPUTS,
+      ...inputs,
+      'global-token-duration-seconds': '900'
+    }));
+
+    await run();
+
+    expect(core.setFailed).toHaveBeenCalledWith("'global-token-duration-seconds' requires 'ecr-private-token-type: global-token'");
+    expect(ecrMock.calls()).toHaveLength(0);
+    expect(ecrPublicMock.calls()).toHaveLength(0);
+    expect(signinMock.calls()).toHaveLength(0);
+    expect(exec.exec).not.toHaveBeenCalled();
   });
 
   test('uses one global token for every requested registry', async () => {
