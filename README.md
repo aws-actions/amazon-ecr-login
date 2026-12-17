@@ -135,6 +135,31 @@ Helm uses the same credential store as Docker, so Helm can authenticate with the
 
 ### Other use-cases
 
+#### Pull an image from another account's private registry
+
+After configuring AWS credentials in the image's Region, set `registries`
+to the account ID at the start of the image URI. Without this input, the
+action logs in to your account's default private registry. Docker looks up
+credentials by registry host, so that login does not cover the publisher's
+registry.
+
+```yaml
+      - name: Log in to the publisher's registry
+        id: publisher
+        uses: aws-actions/amazon-ecr-login@v2
+        with:
+          registries: "998877665544"
+
+      - name: Pull the image
+        env:
+          REGISTRY: ${{ steps.publisher.outputs.registry }}
+        run: docker pull "$REGISTRY/example-image:1.0"
+```
+
+Replace the example account ID, repository and tag with the publisher's
+values. Your role must have permission to pull the image. For images hosted
+at `public.ecr.aws`, use the [ECR Public](#ecr-public) instructions instead.
+
 #### Login to ECR on multiple AWS accounts
 
 ```yaml
