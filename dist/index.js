@@ -3793,7 +3793,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.1188.0";
+var version = "3.1193.0";
 var packageInfo = {
 	version: version};
 
@@ -10871,8 +10871,15 @@ exports.NodeHttpHandler = NodeHttpHandler;
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
 var __webpack_unused_export__;
-const { HttpRequest, parseUrl } = __nccwpck_require__(3422);
 const { NoOpLogger } = __nccwpck_require__(2658);
+const { CredentialsProviderError, loadConfig, NODE_REGION_CONFIG_OPTIONS, NODE_REGION_CONFIG_FILE_OPTIONS } = __nccwpck_require__(7291);
+const { REGION_ENV_NAME, REGION_INI_NAME, resolveRegionConfig } = __nccwpck_require__(7291);
+__webpack_unused_export__ = NODE_REGION_CONFIG_FILE_OPTIONS;
+__webpack_unused_export__ = NODE_REGION_CONFIG_OPTIONS;
+__webpack_unused_export__ = REGION_ENV_NAME;
+__webpack_unused_export__ = REGION_INI_NAME;
+__webpack_unused_export__ = resolveRegionConfig;
+const { HttpRequest, parseUrl } = __nccwpck_require__(3422);
 const { InvokeStore } = __nccwpck_require__(9320);
 const { normalizeProvider } = __nccwpck_require__(402);
 const { RETRY_MODES } = __nccwpck_require__(3609);
@@ -10883,13 +10890,68 @@ const { EndpointError, resolveEndpoint } = __nccwpck_require__(2085);
 __webpack_unused_export__ = EndpointError;
 __webpack_unused_export__ = isIpAddress;
 __webpack_unused_export__ = resolveEndpoint;
-const { loadConfig, NODE_REGION_CONFIG_OPTIONS, NODE_REGION_CONFIG_FILE_OPTIONS } = __nccwpck_require__(7291);
-const { REGION_ENV_NAME, REGION_INI_NAME, resolveRegionConfig } = __nccwpck_require__(7291);
-__webpack_unused_export__ = NODE_REGION_CONFIG_FILE_OPTIONS;
-__webpack_unused_export__ = NODE_REGION_CONFIG_OPTIONS;
-__webpack_unused_export__ = REGION_ENV_NAME;
-__webpack_unused_export__ = REGION_INI_NAME;
-__webpack_unused_export__ = resolveRegionConfig;
+
+const lazyLog = (value) => {
+    const materialize = () => ({ ...value });
+    return Object.defineProperties(value, {
+        toJSON: { value: materialize },
+        [Symbol.for("nodejs.util.inspect.custom")]: { value: materialize },
+    });
+};
+
+const bindLoggerMiddleware = (lazyLog) => () => (next, context) => async (args) => {
+    const { clientName, commandName, logger } = context;
+    const callLogger = logger && !(logger instanceof NoOpLogger);
+    try {
+        const response = await next(args);
+        if (callLogger) {
+            logger.info?.(lazyLog({
+                clientName,
+                commandName,
+                get input() {
+                    const input = (context.dynamoDbDocumentClientOptions?.overrideInputFilterSensitiveLog ??
+                        context.inputFilterSensitiveLog)(args.input);
+                    Object.defineProperty(this, "input", { enumerable: true, value: input });
+                    return input;
+                },
+                get output() {
+                    const { $metadata, ...output } = response.output;
+                    const filtered = (context.dynamoDbDocumentClientOptions?.overrideOutputFilterSensitiveLog ??
+                        context.outputFilterSensitiveLog)(output);
+                    Object.defineProperty(this, "output", { enumerable: true, value: filtered });
+                    return filtered;
+                },
+                metadata: response.output.$metadata,
+            }));
+        }
+        return response;
+    }
+    catch (error) {
+        if (callLogger) {
+            const { dynamoDbDocumentClientOptions = {} } = context;
+            const inputFilterSensitiveLog = dynamoDbDocumentClientOptions.overrideInputFilterSensitiveLog ?? context.inputFilterSensitiveLog;
+            logger.error?.({
+                clientName,
+                commandName,
+                input: inputFilterSensitiveLog(args.input),
+                error,
+                metadata: error.$metadata,
+            });
+        }
+        throw error;
+    }
+};
+const loggerMiddlewareOptions = {
+    name: "loggerMiddleware",
+    tags: ["LOGGER"],
+    step: "initialize",
+    override: true,
+};
+const bindGetLoggerPlugin = (loggerMiddleware) => (options) => ({
+    applyToStack: (clientStack) => {
+        clientStack.add(loggerMiddleware(), loggerMiddlewareOptions);
+    },
+});
 
 const state = {
     warningEmitted: false,
@@ -10971,6 +11033,371 @@ const getDefaultSocketTimeout = (requestHandler, timeoutMs) => {
     return timeoutMs;
 };
 
+const CREDENTIAL_REQUEST_TIMEOUT = 60_000;
+const getCredentialRequestOptions = () => typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+    ? { abortSignal: AbortSignal.timeout(CREDENTIAL_REQUEST_TIMEOUT) }
+    : undefined;
+
+const ncDefaultConfigProvider = (defaultConfigProvider) => async () => ({
+    ...(await defaultConfigProvider()),
+    requestTimeout: CREDENTIAL_REQUEST_TIMEOUT,
+    throwOnRequestTimeout: true,
+});
+
+const classifyCredentialCacheState = (credentials, nowMs, windows) => {
+    if (!credentials) {
+        return "none";
+    }
+    const expiresAtMs = credentials.expiration?.getTime?.();
+    if (expiresAtMs !== undefined) {
+        const remainingMs = expiresAtMs - nowMs;
+        if (remainingMs <= 0) {
+            return "expired";
+        }
+        if (remainingMs < windows.mandatoryWindow) {
+            return "mandatory";
+        }
+        if (remainingMs < windows.advisoryWindow) {
+            return "advisory";
+        }
+    }
+    return "valid";
+};
+
+const MANDATORY_REFRESH_WINDOW = 60_000;
+const REFRESH_BACKOFF_MIN = 60_000;
+const REFRESH_BACKOFF_MAX = 600_000;
+const REFRESH_BACKOFF_MIN_UPPER_BOUND = 90_000;
+const UNRECOVERABLE_ERROR_CACHE_MIN = 1_000;
+const UNRECOVERABLE_ERROR_CACHE_MAX = 5_000;
+const refreshBackoffUpperBoundMs = (remainingMs) => Math.max(REFRESH_BACKOFF_MIN_UPPER_BOUND, Math.min(Math.max(remainingMs, 0) / 2, REFRESH_BACKOFF_MAX));
+const refreshBackoffMs = (remainingMs) => REFRESH_BACKOFF_MIN + Math.floor(Math.random() * (refreshBackoffUpperBoundMs(remainingMs) - REFRESH_BACKOFF_MIN));
+const unrecoverableErrorCacheMs = () => UNRECOVERABLE_ERROR_CACHE_MIN +
+    Math.floor(Math.random() * (UNRECOVERABLE_ERROR_CACHE_MAX - UNRECOVERABLE_ERROR_CACHE_MIN));
+const selectAdvisoryWindowMs = (lifetimeMs) => {
+    if (lifetimeMs <= 20 * 60_000) {
+        return 5 * 60_000;
+    }
+    if (lifetimeMs < 90 * 60_000) {
+        return 15 * 60_000;
+    }
+    return 60 * 60_000;
+};
+
+class Mutex {
+    held;
+    get isLocked() {
+        return this.held !== undefined;
+    }
+    async runExclusive(task) {
+        while (this.held) {
+            await this.held;
+        }
+        let release;
+        this.held = new Promise((resolve) => {
+            release = resolve;
+        });
+        try {
+            return await task();
+        }
+        finally {
+            this.held = undefined;
+            release();
+        }
+    }
+}
+
+const UNRECOVERABLE = Symbol.for("unrecoverable");
+const UNRECOVERABLE_STS_ERROR_CODES = [
+    "AccessDenied",
+    "IDPRejectedClaim",
+    "InvalidIdentityToken",
+    "MalformedPolicyDocument",
+    "PackedPolicyTooLarge",
+    "RegionDisabledException",
+];
+const markUnrecoverable = (error) => {
+    if (error !== null && typeof error === "object" && Object.isExtensible(error)) {
+        error[UNRECOVERABLE] = true;
+    }
+    return error;
+};
+const isUnrecoverable = (error) => error?.[UNRECOVERABLE] === true;
+const markUnrecoverableStsError = (error) => {
+    const code = error?.Code;
+    return typeof code === "string" && UNRECOVERABLE_STS_ERROR_CODES.includes(code) ? markUnrecoverable(error) : error;
+};
+
+class CredentialRefreshLifecycle {
+    cached;
+    obtainedWithoutExpiration = false;
+    effectiveAdvisoryWindowMs;
+    nextRefreshAllowedAt;
+    cachedError;
+    cachedErrorExpiresAt;
+    initialFetch;
+    refreshLock = new Mutex();
+    generation = 0;
+    rejectedAccessKeyIds = new Set();
+    lastRefreshFailedUnrecoverably = false;
+    source;
+    logger;
+    constructor({ source, logger, }) {
+        this.source = source;
+        this.logger = logger;
+    }
+    async getCredentials(options) {
+        const callerRejectedAccessKeyId = options?.rejectedAccessKeyId;
+        if (callerRejectedAccessKeyId !== undefined) {
+            this.invalidate({ accessKeyId: callerRejectedAccessKeyId });
+        }
+        if (this.cached === undefined) {
+            return this.fetchInitialCredentials(options);
+        }
+        if (options?.forceRefresh) {
+            const observedGeneration = this.generation;
+            return this.refreshLock.runExclusive(() => this.refreshUnderLock(options, () => this.generation === observedGeneration));
+        }
+        if (this.isStaticCredentials()) {
+            return this.cached;
+        }
+        if (!this.refreshNeeded()) {
+            return this.cached;
+        }
+        if (this.refreshRateLimited()) {
+            return this.cached;
+        }
+        if (!this.mandatoryRefreshNeeded()) {
+            const refresh = () => this.refreshUnderLock(options, () => this.refreshNeeded());
+            if (this.lastRefreshFailedUnrecoverably) {
+                return this.refreshUnlessInFlight(refresh, () => this.cached);
+            }
+            if (!this.refreshLock.isLocked) {
+                this.refreshLock.runExclusive(refresh).catch(() => { });
+            }
+            return this.cached;
+        }
+        return this.refreshLock.runExclusive(() => this.refreshUnderLock(options, () => this.mandatoryRefreshNeeded()));
+    }
+    invalidate(rejectedIdentity) {
+        if (this.cached === undefined) {
+            return;
+        }
+        if (this.cached.accessKeyId !== rejectedIdentity.accessKeyId) {
+            return;
+        }
+        this.rejectedAccessKeyIds.add(this.cached.accessKeyId);
+        if (this.refreshLock.isLocked) {
+            return;
+        }
+        const now = Date.now();
+        this.cached = { ...this.cached, expiration: new Date(now) };
+        if (this.nextRefreshAllowedAt !== undefined && this.nextRefreshAllowedAt > now + REFRESH_BACKOFF_MIN_UPPER_BOUND) {
+            this.nextRefreshAllowedAt = now + refreshBackoffMs(0);
+        }
+    }
+    isStaticCredentials() {
+        return this.cached !== undefined && this.cached.expiration?.getTime?.() === undefined;
+    }
+    currentState() {
+        return classifyCredentialCacheState(this.cached, Date.now(), {
+            advisoryWindow: this.effectiveAdvisoryWindowMs,
+            mandatoryWindow: MANDATORY_REFRESH_WINDOW,
+        });
+    }
+    refreshNeeded() {
+        const state = this.currentState();
+        return state === "advisory" || state === "mandatory" || state === "expired";
+    }
+    mandatoryRefreshNeeded() {
+        const state = this.currentState();
+        return state === "mandatory" || state === "expired";
+    }
+    refreshRateLimited() {
+        return this.nextRefreshAllowedAt !== undefined && Date.now() < this.nextRefreshAllowedAt;
+    }
+    unrecoverableErrorCached() {
+        return this.cachedError !== undefined && Date.now() < this.cachedErrorExpiresAt;
+    }
+    async refreshUnlessInFlight(refresh, useCached) {
+        if (this.refreshLock.isLocked) {
+            return useCached();
+        }
+        return this.refreshLock.runExclusive(refresh);
+    }
+    storeCredentials(credentials) {
+        this.cached = credentials;
+        this.rejectedAccessKeyIds.clear();
+        this.generation++;
+        const expiresAtMs = credentials.expiration?.getTime?.();
+        this.obtainedWithoutExpiration = expiresAtMs === undefined;
+        this.effectiveAdvisoryWindowMs =
+            expiresAtMs === undefined ? undefined : selectAdvisoryWindowMs(expiresAtMs - Date.now());
+        this.nextRefreshAllowedAt = undefined;
+        this.cachedError = undefined;
+        this.cachedErrorExpiresAt = undefined;
+        this.lastRefreshFailedUnrecoverably = false;
+    }
+    warnRefreshFailed(message) {
+        const logger = this.logger;
+        const useConsole = !logger || logger.constructor?.name === "NoOpLogger";
+        (useConsole ? console : logger).warn?.(message);
+    }
+    toSourceOptions(options) {
+        let sourceOptions = options;
+        const cachedAccessKeyId = this.cached?.accessKeyId;
+        if (cachedAccessKeyId !== undefined && this.rejectedAccessKeyIds.has(cachedAccessKeyId)) {
+            sourceOptions = { ...sourceOptions, rejectedAccessKeyId: cachedAccessKeyId };
+        }
+        const expiresAtMs = this.cached?.expiration?.getTime?.();
+        if (this.cached !== undefined && (expiresAtMs === undefined || expiresAtMs > Date.now())) {
+            sourceOptions = { ...sourceOptions, cachedCredentialsValid: true };
+        }
+        return sourceOptions;
+    }
+    enterRefreshBackoff(reason) {
+        const expiresAtMs = this.cached?.expiration?.getTime?.();
+        const remainingMs = expiresAtMs === undefined ? Infinity : expiresAtMs - Date.now();
+        const backoffMs = refreshBackoffMs(remainingMs);
+        this.nextRefreshAllowedAt = Date.now() + backoffMs;
+        this.lastRefreshFailedUnrecoverably = false;
+        this.warnRefreshFailed(`Credential refresh failed: ${reason}. The SDK will continue using cached credentials. ` +
+            `A refresh of these credentials will be attempted again after ${Math.round(backoffMs / 1000)} seconds.`);
+    }
+    cacheUnrecoverableError(error) {
+        this.cachedError = error;
+        this.cachedErrorExpiresAt = Date.now() + unrecoverableErrorCacheMs();
+        this.lastRefreshFailedUnrecoverably = true;
+    }
+    async callSourceAndApply(options, hasCachedFallback) {
+        let fresh;
+        let failure;
+        let reason = "the credential source did not return credentials";
+        try {
+            fresh = await this.source(this.toSourceOptions(options));
+        }
+        catch (error) {
+            failure = error;
+            reason = error?.message ?? String(error);
+        }
+        const freshExpiresAtMs = fresh?.expiration?.getTime?.();
+        if (hasCachedFallback && freshExpiresAtMs !== undefined && freshExpiresAtMs <= Date.now()) {
+            reason = "the credential source returned credentials that have already expired";
+            fresh = undefined;
+        }
+        if (hasCachedFallback && fresh !== undefined && freshExpiresAtMs === undefined && !this.obtainedWithoutExpiration) {
+            reason = "the credential source returned credentials without an expiration";
+            fresh = undefined;
+        }
+        if (hasCachedFallback && fresh !== undefined && this.rejectedAccessKeyIds.has(fresh.accessKeyId)) {
+            reason = "the credential source returned the credentials the service rejected";
+            fresh = undefined;
+        }
+        if (fresh !== undefined) {
+            this.storeCredentials(fresh);
+            return fresh;
+        }
+        if (failure !== undefined && isUnrecoverable(failure)) {
+            this.cacheUnrecoverableError(failure);
+            throw failure;
+        }
+        if (!hasCachedFallback) {
+            throw (failure ??
+                new CredentialsProviderError("The credential source did not return credentials.", {
+                    tryNextLink: false,
+                    logger: this.logger,
+                }));
+        }
+        const cachedExpiresAtMs = this.cached.expiration?.getTime?.();
+        if (this.rejectedAccessKeyIds.has(this.cached.accessKeyId) &&
+            (cachedExpiresAtMs === undefined || cachedExpiresAtMs > Date.now())) {
+            this.cached = { ...this.cached, expiration: new Date(Date.now()) };
+        }
+        this.enterRefreshBackoff(reason);
+        return this.cached;
+    }
+    fetchInitialCredentials(options) {
+        this.initialFetch ??= this.refreshLock
+            .runExclusive(async () => {
+            if (this.cached !== undefined) {
+                return this.cached;
+            }
+            if (this.unrecoverableErrorCached()) {
+                throw this.cachedError;
+            }
+            return this.callSourceAndApply(options, false);
+        })
+            .finally(() => {
+            this.initialFetch = undefined;
+        });
+        return this.initialFetch;
+    }
+    async refreshUnderLock(options, stillNeeded) {
+        if (!stillNeeded()) {
+            return this.cached;
+        }
+        if (this.unrecoverableErrorCached()) {
+            throw this.cachedError;
+        }
+        if (this.refreshRateLimited()) {
+            return this.cached;
+        }
+        return this.callSourceAndApply(options, true);
+    }
+}
+
+const createCredentialRefreshProvider = (source, options = {}) => {
+    const lifecycle = new CredentialRefreshLifecycle({ source, logger: options.logger });
+    const provider = ((callOptions) => lifecycle.getCredentials(callOptions));
+    provider.invalidate = (rejectedIdentity) => lifecycle.invalidate(rejectedIdentity);
+    provider.memoized = true;
+    return provider;
+};
+
+const createProfileKeyedRefreshProvider = (resolveProfile, source, options = {}) => {
+    const lifecycles = new Map();
+    const lifecycleFor = (profile) => {
+        let lifecycle = lifecycles.get(profile);
+        if (!lifecycle) {
+            lifecycle = createCredentialRefreshProvider(source, options);
+            lifecycles.set(profile, lifecycle);
+        }
+        return lifecycle;
+    };
+    const provider = (async (callOptions) => lifecycleFor(resolveProfile(callOptions))(callOptions));
+    provider.invalidate = (rejectedIdentity) => {
+        for (const lifecycle of lifecycles.values()) {
+            lifecycle.invalidate(rejectedIdentity);
+        }
+    };
+    provider.memoized = true;
+    return provider;
+};
+
+const memoizeFactory = (factory) => {
+    let resolved;
+    let resolving;
+    const provider = async (options) => {
+        if (!resolved) {
+            const attempt = (resolving ??= factory());
+            try {
+                resolved = await attempt;
+            }
+            finally {
+                if (resolving === attempt) {
+                    resolving = undefined;
+                }
+            }
+        }
+        return resolved(options);
+    };
+    provider.memoized = true;
+    Object.defineProperty(provider, "invalidate", {
+        get: () => resolved?.invalidate?.bind(resolved),
+    });
+    return provider;
+};
+
 function resolveHostHeaderConfig(input) {
     return input;
 }
@@ -11003,53 +11430,6 @@ const hostHeaderMiddlewareOptions = {
 const getHostHeaderPlugin = (options) => ({
     applyToStack: (clientStack) => {
         clientStack.add(hostHeaderMiddleware(options), hostHeaderMiddlewareOptions);
-    },
-});
-
-const loggerMiddleware = () => (next, context) => async (args) => {
-    try {
-        const response = await next(args);
-        const { logger } = context;
-        const isNoOpLogger = logger instanceof NoOpLogger;
-        if (logger && !isNoOpLogger) {
-            const { clientName, commandName, dynamoDbDocumentClientOptions = {} } = context;
-            const { overrideInputFilterSensitiveLog, overrideOutputFilterSensitiveLog } = dynamoDbDocumentClientOptions;
-            const inputFilterSensitiveLog = overrideInputFilterSensitiveLog ?? context.inputFilterSensitiveLog;
-            const outputFilterSensitiveLog = overrideOutputFilterSensitiveLog ?? context.outputFilterSensitiveLog;
-            const { $metadata, ...outputWithoutMetadata } = response.output;
-            logger.info?.({
-                clientName,
-                commandName,
-                input: inputFilterSensitiveLog(args.input),
-                output: outputFilterSensitiveLog(outputWithoutMetadata),
-                metadata: $metadata,
-            });
-        }
-        return response;
-    }
-    catch (error) {
-        const { clientName, commandName, logger, dynamoDbDocumentClientOptions = {} } = context;
-        const { overrideInputFilterSensitiveLog } = dynamoDbDocumentClientOptions;
-        const inputFilterSensitiveLog = overrideInputFilterSensitiveLog ?? context.inputFilterSensitiveLog;
-        logger?.error?.({
-            clientName,
-            commandName,
-            input: inputFilterSensitiveLog(args.input),
-            error,
-            metadata: error.$metadata,
-        });
-        throw error;
-    }
-};
-const loggerMiddlewareOptions = {
-    name: "loggerMiddleware",
-    tags: ["LOGGER"],
-    step: "initialize",
-    override: true,
-};
-const getLoggerPlugin = (options) => ({
-    applyToStack: (clientStack) => {
-        clientStack.add(loggerMiddleware(), loggerMiddlewareOptions);
     },
 });
 
@@ -11847,18 +12227,24 @@ const resolveAwsRegionExtensionConfiguration = (awsRegionExtensionConfiguration)
     };
 };
 
+const loggerMiddleware = bindLoggerMiddleware(lazyLog);
+const getLoggerPlugin = bindGetLoggerPlugin(loggerMiddleware);
+
 __webpack_unused_export__ = DEFAULT_UA_APP_ID;
 exports.NODE_APP_ID_CONFIG_OPTIONS = NODE_APP_ID_CONFIG_OPTIONS;
 __webpack_unused_export__ = UA_APP_ID_ENV_NAME;
 __webpack_unused_export__ = UA_APP_ID_INI_NAME;
 exports.awsEndpointFunctions = awsEndpointFunctions;
+exports.createCredentialRefreshProvider = createCredentialRefreshProvider;
 exports.createDefaultUserAgentProvider = createDefaultUserAgentProvider;
+exports.createProfileKeyedRefreshProvider = createProfileKeyedRefreshProvider;
 __webpack_unused_export__ = createUserAgentStringParsingProvider;
 __webpack_unused_export__ = crtAvailability;
 __webpack_unused_export__ = defaultUserAgent;
 exports.emitWarningIfUnsupportedVersion = emitWarningIfUnsupportedVersion;
 __webpack_unused_export__ = fallback;
 exports.getAwsRegionExtensionConfiguration = getAwsRegionExtensionConfiguration;
+exports.getCredentialRequestOptions = getCredentialRequestOptions;
 exports.getDefaultSocketTimeout = getDefaultSocketTimeout;
 exports.getHostHeaderPlugin = getHostHeaderPlugin;
 exports.getLoggerPlugin = getLoggerPlugin;
@@ -11872,6 +12258,10 @@ __webpack_unused_export__ = hostHeaderMiddlewareOptions;
 __webpack_unused_export__ = isVirtualHostableS3Bucket;
 __webpack_unused_export__ = loggerMiddleware;
 __webpack_unused_export__ = loggerMiddlewareOptions;
+exports.markUnrecoverable = markUnrecoverable;
+exports.markUnrecoverableStsError = markUnrecoverableStsError;
+exports.memoizeFactory = memoizeFactory;
+exports.ncDefaultConfigProvider = ncDefaultConfigProvider;
 __webpack_unused_export__ = parseArn;
 __webpack_unused_export__ = partition;
 __webpack_unused_export__ = recursionDetectionMiddleware;
@@ -11923,6 +12313,34 @@ const getUpdatedSystemClockOffset = (clockTime, currentSystemClockOffset, timeRe
         return currentSystemClockOffset;
     }
     return serverTime - timeResponseReceived;
+};
+
+const INVALID_CREDENTIAL_ERROR_CODES = ["ExpiredToken", "ExpiredTokenException"];
+const SYNTHETIC_SHAPE_ID_PREFIX = "smithy.ts.sdk.synthetic.";
+const getSigningAccessKeyId = (request) => /Credential=([^/,\s]+)\//.exec(request.headers?.authorization ?? "")?.[1];
+const isModeledError = (error) => {
+    let proto = error !== null && typeof error === "object" ? Object.getPrototypeOf(error) : null;
+    while (proto && proto !== Object.prototype) {
+        const ctor = proto.constructor;
+        if (Object.prototype.hasOwnProperty.call(ctor, "shapeId")) {
+            return !String(ctor.shapeId).startsWith(SYNTHETIC_SHAPE_ID_PREFIX);
+        }
+        proto = Object.getPrototypeOf(proto);
+    }
+    return false;
+};
+const invalidateRejectedCredentials = (error, credentials, signingAccessKeyId) => {
+    if (!INVALID_CREDENTIAL_ERROR_CODES.includes(error?.name ?? "") || isModeledError(error)) {
+        return;
+    }
+    const invalidate = credentials?.invalidate;
+    if (typeof invalidate !== "function" || signingAccessKeyId === undefined) {
+        return;
+    }
+    invalidate({ accessKeyId: signingAccessKeyId });
+    if (error.$metadata) {
+        error.$metadata.credentialsInvalidated = true;
+    }
 };
 
 const throwSigningPropertyError = (name, property) => {
@@ -11983,6 +12401,7 @@ class AwsSdkSigV4Signer {
             signingRegion: signingRegion,
             signingService: signingName,
         });
+        signingProperties._signingAccessKeyId = getSigningAccessKeyId(signedRequest);
         return signedRequest;
     }
     errorHandler(signingProperties) {
@@ -12005,6 +12424,7 @@ class AwsSdkSigV4Signer {
                     }
                 }
             }
+            invalidateRejectedCredentials(errorException, signingProperties.config?.credentials, signingProperties._signingAccessKeyId);
             throw error;
         };
     }
@@ -12043,6 +12463,7 @@ class AwsSdkSigV4ASigner extends AwsSdkSigV4Signer {
             signingRegion: multiRegionOverride,
             signingService: signingName,
         });
+        signingProperties._signingAccessKeyId = getSigningAccessKeyId(signedRequest);
         return signedRequest;
     }
 }
@@ -12126,6 +12547,7 @@ const bindResolveAwsSdkSigV4Config = (defaultDisableClockSkewCorrection) => (con
                 };
                 resolvedCredentials.memoized = boundProvider.memoized;
                 resolvedCredentials.configBound = boundProvider.configBound;
+                forwardInvalidate(resolvedCredentials, boundProvider);
                 resolvedCredentials.attributed = true;
             }
             else {
@@ -12233,7 +12655,16 @@ function bindCallerConfig(config, credentialsProvider) {
     const fn = async (options) => credentialsProvider({ ...options, callerClientConfig: config });
     fn.memoized = credentialsProvider.memoized;
     fn.configBound = true;
+    forwardInvalidate(fn, credentialsProvider);
     return fn;
+}
+function forwardInvalidate(wrapper, inner) {
+    Object.defineProperty(wrapper, "invalidate", {
+        get: () => {
+            const invalidate = inner.invalidate;
+            return typeof invalidate === "function" ? invalidate.bind(inner) : undefined;
+        },
+    });
 }
 
 const ENV_DISABLE_CLOCK_SKEW_CORRECTION = "AWS_DISABLE_CLOCK_SKEW_CORRECTION";
@@ -13882,6 +14313,7 @@ __webpack_unused_export__ = resolveDefaultRuntimeConfig;
 /***/ 5081
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
+const { createCredentialRefreshProvider } = __nccwpck_require__(5152);
 const { CredentialsProviderError } = __nccwpck_require__(7291);
 
 function resolveLogins(logins) {
@@ -13901,31 +14333,32 @@ function resolveLogins(logins) {
 }
 
 function fromCognitoIdentity(parameters) {
-    return async (awsIdentityProperties) => {
-        parameters.logger?.debug("@aws-sdk/credential-provider-cognito-identity - fromCognitoIdentity");
-        const { GetCredentialsForIdentityCommand, CognitoIdentityClient } = __nccwpck_require__(361);
-        const fromConfigs = (property) => parameters.clientConfig?.[property] ??
-            parameters.parentClientConfig?.[property] ??
-            awsIdentityProperties?.callerClientConfig?.[property];
-        const { Credentials: { AccessKeyId = throwOnMissingAccessKeyId(parameters.logger), Expiration, SecretKey = throwOnMissingSecretKey(parameters.logger), SessionToken, } = throwOnMissingCredentials(parameters.logger), } = await (parameters.client ??
-            new CognitoIdentityClient(Object.assign({}, parameters.clientConfig ?? {}, {
-                region: fromConfigs("region"),
-                profile: fromConfigs("profile"),
-                userAgentAppId: fromConfigs("userAgentAppId"),
-            }))).send(new GetCredentialsForIdentityCommand({
-            CustomRoleArn: parameters.customRoleArn,
-            IdentityId: parameters.identityId,
-            Logins: parameters.logins ? await resolveLogins(parameters.logins) : undefined,
-        }));
-        return {
-            identityId: parameters.identityId,
-            accessKeyId: AccessKeyId,
-            secretAccessKey: SecretKey,
-            sessionToken: SessionToken,
-            expiration: Expiration,
-        };
-    };
+    return createCredentialRefreshProvider(fromCognitoIdentitySource(parameters), { logger: parameters.logger });
 }
+const fromCognitoIdentitySource = (parameters) => async (awsIdentityProperties) => {
+    parameters.logger?.debug("@aws-sdk/credential-provider-cognito-identity - fromCognitoIdentity");
+    const { GetCredentialsForIdentityCommand, CognitoIdentityClient } = __nccwpck_require__(361);
+    const fromConfigs = (property) => parameters.clientConfig?.[property] ??
+        parameters.parentClientConfig?.[property] ??
+        awsIdentityProperties?.callerClientConfig?.[property];
+    const { Credentials: { AccessKeyId = throwOnMissingAccessKeyId(parameters.logger), Expiration, SecretKey = throwOnMissingSecretKey(parameters.logger), SessionToken, } = throwOnMissingCredentials(parameters.logger), } = await (parameters.client ??
+        new CognitoIdentityClient(Object.assign({}, parameters.clientConfig ?? {}, {
+            region: fromConfigs("region"),
+            profile: fromConfigs("profile"),
+            userAgentAppId: fromConfigs("userAgentAppId"),
+        }))).send(new GetCredentialsForIdentityCommand({
+        CustomRoleArn: parameters.customRoleArn,
+        IdentityId: parameters.identityId,
+        Logins: parameters.logins ? await resolveLogins(parameters.logins) : undefined,
+    }));
+    return {
+        identityId: parameters.identityId,
+        accessKeyId: AccessKeyId,
+        secretAccessKey: SecretKey,
+        sessionToken: SessionToken,
+        expiration: Expiration,
+    };
+};
 function throwOnMissingAccessKeyId(logger) {
     throw new CredentialsProviderError("Response from Amazon Cognito contained no access key ID", { logger });
 }
@@ -14063,7 +14496,7 @@ function fromCognitoIdentityPool({ accountId, cache = localStorage(), client, cl
                 Promise.resolve(cache.setItem(cacheKey, identityId)).catch(() => { });
             }
         }
-        provider = fromCognitoIdentity({
+        provider = fromCognitoIdentitySource({
             client: _client,
             customRoleArn,
             logins,
@@ -14071,12 +14504,13 @@ function fromCognitoIdentityPool({ accountId, cache = localStorage(), client, cl
         });
         return provider(awsIdentityProperties);
     };
-    return (awsIdentityProperties) => provider(awsIdentityProperties).catch(async (err) => {
+    const source = (awsIdentityProperties) => provider(awsIdentityProperties).catch(async (err) => {
         if (cacheKey) {
             Promise.resolve(cache.removeItem(cacheKey)).catch(() => { });
         }
         throw err;
     });
+    return createCredentialRefreshProvider(source, { logger });
 }
 function throwOnMissingId(logger) {
     throw new CredentialsProviderError("Response from Amazon Cognito contained no identity ID", { logger });
@@ -14149,7 +14583,7 @@ exports.fromEnv = fromEnv;
 /***/ 8605
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
-const { setCredentialFeature } = __nccwpck_require__(5152);
+const { setCredentialFeature, createCredentialRefreshProvider } = __nccwpck_require__(5152);
 const { CredentialsProviderError } = __nccwpck_require__(7291);
 const { NodeHttpHandler } = __nccwpck_require__(2402);
 const fs = __nccwpck_require__(1455);
@@ -14314,7 +14748,7 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
             throw new CredentialsProviderError(String(e), { logger: options.logger });
         }
     }, options.maxRetries ?? 3, options.timeout ?? 1000);
-    return async () => {
+    const source = async () => {
         try {
             return await provider();
         }
@@ -14322,6 +14756,7 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
             requestHandler.destroy?.();
         }
     };
+    return createCredentialRefreshProvider(source, { logger: options.logger });
 };
 const validateToken = (token) => {
     if (token.includes("\r\n")) {
@@ -15260,8 +15695,9 @@ exports.NodeHttpHandler = NodeHttpHandler;
 /***/ 5869
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
+const { setCredentialFeature, markUnrecoverableStsError, createCredentialRefreshProvider } = __nccwpck_require__(5152);
+const { memoizeIdentityProvider, isIdentityExpired, doesIdentityRequireRefresh } = __nccwpck_require__(402);
 const { CredentialsProviderError, chain, getProfileName, parseKnownFiles } = __nccwpck_require__(7291);
-const { setCredentialFeature } = __nccwpck_require__(5152);
 
 const resolveCredentialSource = (credentialSource, profileName, logger) => {
     const sourceProvidersMap = {
@@ -15273,8 +15709,8 @@ const resolveCredentialSource = (credentialSource, profileName, logger) => {
         },
         Ec2InstanceMetadata: async (options) => {
             logger?.debug("@aws-sdk/credential-provider-ini - credential_source is Ec2InstanceMetadata");
-            const { fromInstanceMetadata } = __nccwpck_require__(566);
-            return async () => fromInstanceMetadata(options)().then(setNamedProvider);
+            const { fromInstanceMetadataSource } = __nccwpck_require__(566);
+            return async () => fromInstanceMetadataSource(options)().then(setNamedProvider);
         },
         Environment: async (options) => {
             logger?.debug("@aws-sdk/credential-provider-ini - credential_source is Environment");
@@ -15362,7 +15798,11 @@ const resolveAssumeRoleCredentials = async (profileName, profiles, options, call
             params.TokenCode = await options.mfaCodeProvider(mfa_serial);
         }
         const sourceCreds = await sourceCredsProvider;
-        return options.roleAssumer(sourceCreds, params).then((creds) => setCredentialFeature(creds, "CREDENTIALS_PROFILE_SOURCE_PROFILE", "o"));
+        return options.roleAssumer(sourceCreds, params)
+            .then((creds) => setCredentialFeature(creds, "CREDENTIALS_PROFILE_SOURCE_PROFILE", "o"))
+            .catch((error) => {
+            throw markUnrecoverableStsError(error);
+        });
     }
 };
 const isCredentialSourceWithoutRoleArn = (section) => {
@@ -15372,12 +15812,17 @@ const isCredentialSourceWithoutRoleArn = (section) => {
 const isLoginProfile = (data) => {
     return Boolean(data && data.login_session);
 };
-const resolveLoginCredentials = async (profileName, options, callerClientConfig) => {
+const resolveLoginCredentials = async (profileName, options, callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid) => {
     const { fromLoginCredentials } = __nccwpck_require__(4072);
+    const properties = {
+        callerClientConfig,
+        rejectedAccessKeyId,
+        cachedCredentialsValid,
+    };
     const credentials = await fromLoginCredentials({
         ...options,
         profile: profileName,
-    })({ callerClientConfig });
+    })(properties);
     return setCredentialFeature(credentials, "CREDENTIALS_PROFILE_LOGIN", "AC");
 };
 
@@ -15391,16 +15836,15 @@ const resolveProcessCredentials = async (options, profile) => {
     return setCredentialFeature(credentials, "CREDENTIALS_PROFILE_PROCESS", "v");
 };
 
-const resolveSsoCredentials = async (profile, profileData, options = {}, callerClientConfig) => {
+const resolveSsoCredentials = async (profile, profileData, options = {}, callerClientConfig, cachedCredentialsValid) => {
     const { fromSSO } = __nccwpck_require__(998);
+    const properties = { callerClientConfig, cachedCredentialsValid };
     return fromSSO({
         profile,
         logger: options.logger,
         parentClientConfig: options.parentClientConfig,
         clientConfig: options.clientConfig,
-    })({
-        callerClientConfig,
-    }).then((creds) => {
+    })(properties).then((creds) => {
         if (profileData.sso_session) {
             return setCredentialFeature(creds, "CREDENTIALS_PROFILE_SSO", "r");
         }
@@ -15454,38 +15898,150 @@ const resolveWebIdentityCredentials = async (profile, options, callerClientConfi
     return setCredentialFeature(credentials, "CREDENTIALS_PROFILE_STS_WEB_ID_TOKEN", "q");
 };
 
+const getProfileCredentialSource = (data, profileName, logger) => {
+    if (!data) {
+        return "unknown";
+    }
+    if (isAssumeRoleProfile(data, { profile: profileName, logger })) {
+        return "assumeRole";
+    }
+    if (isStaticCredsProfile(data)) {
+        return "static";
+    }
+    if (isWebIdentityProfile(data)) {
+        return "webIdentity";
+    }
+    if (isProcessProfile(data)) {
+        return "process";
+    }
+    if (isSsoProfile(data)) {
+        return "sso";
+    }
+    if (isLoginProfile(data)) {
+        return "login";
+    }
+    return "unknown";
+};
+const CREDENTIAL_REFRESH_SOURCES = new Set([
+    "assumeRole",
+    "webIdentity",
+    "sso",
+    "login",
+]);
+const resolveProfileDataForSource = (source, profileName, profiles, options, callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid) => resolveCredentialsForSource({
+    source: profiles[profileName] ? source : "unknown",
+    profileName,
+    profiles,
+    options,
+    callerClientConfig,
+    rejectedAccessKeyId,
+    cachedCredentialsValid,
+});
 const resolveProfileData = async (profileName, profiles, options, callerClientConfig, visitedProfiles = {}, isAssumeRoleRecursiveCall = false) => {
     const data = profiles[profileName];
     if (Object.keys(visitedProfiles).length > 0 && isStaticCredsProfile(data)) {
         return resolveStaticCredentials(data, options);
     }
-    if (isAssumeRoleRecursiveCall || isAssumeRoleProfile(data, { profile: profileName, logger: options.logger })) {
-        return resolveAssumeRoleCredentials(profileName, profiles, options, callerClientConfig, visitedProfiles, resolveProfileData);
+    return resolveCredentialsForSource({
+        source: isAssumeRoleRecursiveCall ? "assumeRole" : getProfileCredentialSource(data, profileName, options.logger),
+        profileName,
+        profiles,
+        options,
+        callerClientConfig,
+        visitedProfiles,
+    });
+};
+const resolveCredentialsForSource = async ({ source, profileName, profiles, options, callerClientConfig, visitedProfiles = {}, rejectedAccessKeyId, cachedCredentialsValid, }) => {
+    const data = profiles[profileName];
+    switch (source) {
+        case "assumeRole":
+            return resolveAssumeRoleCredentials(profileName, profiles, options, callerClientConfig, visitedProfiles, resolveProfileData);
+        case "static":
+            return resolveStaticCredentials(data, options);
+        case "webIdentity":
+            return resolveWebIdentityCredentials(data, options, callerClientConfig);
+        case "process":
+            return resolveProcessCredentials(options, profileName);
+        case "sso":
+            return resolveSsoCredentials(profileName, data, options, callerClientConfig, cachedCredentialsValid);
+        case "login":
+            return resolveLoginCredentials(profileName, options, callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid);
+        default:
+            throw new CredentialsProviderError(`Could not resolve credentials using profile: [${profileName}] in configuration/credentials file(s).`, { logger: options.logger });
     }
-    if (isStaticCredsProfile(data)) {
-        return resolveStaticCredentials(data, options);
-    }
-    if (isWebIdentityProfile(data)) {
-        return resolveWebIdentityCredentials(data, options, callerClientConfig);
-    }
-    if (isProcessProfile(data)) {
-        return resolveProcessCredentials(options, profileName);
-    }
-    if (isSsoProfile(data)) {
-        return await resolveSsoCredentials(profileName, data, options, callerClientConfig);
-    }
-    if (isLoginProfile(data)) {
-        return resolveLoginCredentials(profileName, options, callerClientConfig);
-    }
-    throw new CredentialsProviderError(`Could not resolve credentials using profile: [${profileName}] in configuration/credentials file(s).`, { logger: options.logger });
 };
 
-const fromIni = (init = {}) => async ({ callerClientConfig } = {}) => {
-    init.logger?.debug("@aws-sdk/credential-provider-ini - fromIni");
-    const profiles = await parseKnownFiles(init);
-    return resolveProfileData(getProfileName({
-        profile: init.profile ?? callerClientConfig?.profile,
-    }), profiles, init, callerClientConfig);
+const fromIni = (init = {}) => {
+    const selectedProviders = new Map();
+    const initializing = new Map();
+    const createSelectedProvider = async (profileName, providedProfiles) => {
+        const initialProfiles = (await parseKnownFiles(init));
+        const sourceType = getProfileCredentialSource(initialProfiles[profileName], profileName, init.logger);
+        let firstProfiles = initialProfiles;
+        let selected;
+        const source = async ({ callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid, } = {}) => {
+            init.logger?.debug("@aws-sdk/credential-provider-ini - fromIni");
+            const profiles = firstProfiles ?? (await parseKnownFiles(init));
+            firstProfiles = undefined;
+            const currentType = getProfileCredentialSource(profiles[profileName], profileName, init.logger);
+            if (currentType !== sourceType && currentType !== "unknown") {
+                const credentials = await resolveProfileDataForSource(currentType, profileName, profiles, init, callerClientConfig);
+                if (selectedProviders.get(profileName) === selected) {
+                    selectedProviders.delete(profileName);
+                }
+                return credentials;
+            }
+            return resolveProfileDataForSource(sourceType, profileName, profiles, init, callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid);
+        };
+        selected = CREDENTIAL_REFRESH_SOURCES.has(sourceType)
+            ? createCredentialRefreshProvider(source, { logger: init.logger })
+            : memoizeIdentityProvider(source, isIdentityExpired, doesIdentityRequireRefresh);
+        return Object.assign(selected, { sourceType });
+    };
+    const getSelectedProvider = async (profileName) => {
+        const selected = selectedProviders.get(profileName);
+        if (selected) {
+            return selected;
+        }
+        let pending = initializing.get(profileName);
+        if (!pending) {
+            pending = createSelectedProvider(profileName).then((created) => {
+                if (created.sourceType !== "unknown") {
+                    selectedProviders.set(profileName, created);
+                }
+                return created;
+            });
+            initializing.set(profileName, pending);
+        }
+        try {
+            return await pending;
+        }
+        finally {
+            if (initializing.get(profileName) === pending) {
+                initializing.delete(profileName);
+            }
+        }
+    };
+    const provider = async (awsIdentityProperties = {}) => {
+        const profileName = getProfileName({
+            profile: init.profile ?? awsIdentityProperties.callerClientConfig?.profile,
+        });
+        return (await getSelectedProvider(profileName))(awsIdentityProperties);
+    };
+    provider.memoized = true;
+    Object.defineProperty(provider, "invalidate", {
+        get: () => {
+            const refreshProviders = [...selectedProviders.values()].filter((selected) => typeof selected.invalidate === "function");
+            return refreshProviders.length === 0
+                ? undefined
+                : (rejectedIdentity) => {
+                    for (const selected of refreshProviders) {
+                        selected.invalidate(rejectedIdentity);
+                    }
+                };
+        },
+    });
+    return provider;
 };
 
 exports.fromIni = fromIni;
@@ -15496,8 +16052,8 @@ exports.fromIni = fromIni;
 /***/ 4072
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
-const { setCredentialFeature } = __nccwpck_require__(5152);
-const { CredentialsProviderError, parseKnownFiles, getProfileName } = __nccwpck_require__(7291);
+const { markUnrecoverable, getCredentialRequestOptions, createProfileKeyedRefreshProvider, setCredentialFeature } = __nccwpck_require__(5152);
+const { CredentialsProviderError, getProfileName, parseKnownFiles } = __nccwpck_require__(7291);
 const { HttpRequest } = __nccwpck_require__(3422);
 const { createHash, createPrivateKey, createPublicKey, sign } = __nccwpck_require__(7598);
 const { promises } = __nccwpck_require__(3024);
@@ -15514,17 +16070,20 @@ class LoginCredentialsFetcher {
         this.init = init;
         this.callerClientConfig = callerClientConfig;
     }
-    async loadCredentials() {
+    async loadCredentials(rejectedAccessKeyId, cachedCredentialsValid) {
         const token = await this.loadToken();
         if (!token) {
-            throw new CredentialsProviderError(`Failed to load a token for session ${this.loginSession}, please re-authenticate using aws login`, { tryNextLink: false, logger: this.logger });
+            throw markUnrecoverable(new CredentialsProviderError(`Failed to load a token for session ${this.loginSession}, please re-authenticate using aws login`, { tryNextLink: false, logger: this.logger }));
         }
         const accessToken = token.accessToken;
+        if (rejectedAccessKeyId !== undefined && accessToken.accessKeyId === rejectedAccessKeyId) {
+            return this.refresh(token, rejectedAccessKeyId);
+        }
         const now = Date.now();
         const expiryTime = new Date(accessToken.expiresAt).getTime();
         const timeUntilExpiry = expiryTime - now;
         if (timeUntilExpiry <= LoginCredentialsFetcher.REFRESH_THRESHOLD) {
-            return this.refresh(token);
+            return this.refresh(token, undefined, cachedCredentialsValid);
         }
         return this.toCredentials(token.accessToken);
     }
@@ -15543,14 +16102,15 @@ class LoginCredentialsFetcher {
             expiration: new Date(token.expiresAt),
         };
     }
-    async refresh(token) {
+    async refresh(token, rejectedAccessKeyId, cachedCredentialsValid) {
         const diskToken = await this.loadToken().catch(() => token);
         const now = Date.now();
         const diskExpiry = new Date(diskToken.accessToken.expiresAt).getTime();
         const tokenExpiry = new Date(token.accessToken.expiresAt).getTime();
         const freshToken = diskExpiry <= now && tokenExpiry > now ? token : diskToken;
         const freshExpiry = new Date(freshToken.accessToken.expiresAt).getTime();
-        if (freshExpiry - Date.now() > LoginCredentialsFetcher.REFRESH_THRESHOLD) {
+        const rejected = rejectedAccessKeyId !== undefined && freshToken.accessToken.accessKeyId === rejectedAccessKeyId;
+        if (!rejected && freshExpiry - Date.now() > LoginCredentialsFetcher.REFRESH_THRESHOLD) {
             return this.toCredentials(freshToken.accessToken);
         }
         const { SigninClient, CreateOAuth2TokenCommand } = __nccwpck_require__(9762);
@@ -15586,7 +16146,7 @@ class LoginCredentialsFetcher {
             },
         };
         try {
-            const response = await client.send(new CreateOAuth2TokenCommand(commandInput));
+            const response = await client.send(new CreateOAuth2TokenCommand(commandInput), getCredentialRequestOptions());
             const { accessKeyId, secretAccessKey, sessionToken } = response.tokenOutput?.accessToken ?? {};
             const { refreshToken, expiresIn } = response.tokenOutput ?? {};
             if (!accessKeyId || !secretAccessKey || !sessionToken || !refreshToken) {
@@ -15615,6 +16175,7 @@ class LoginCredentialsFetcher {
             if (error.name === "AccessDeniedException") {
                 const errorType = error.error;
                 let message;
+                let needsExternalAction = true;
                 switch (errorType) {
                     case "TOKEN_EXPIRED":
                         message = "Your session has expired. Please reauthenticate.";
@@ -15629,14 +16190,28 @@ class LoginCredentialsFetcher {
                         break;
                     default:
                         message = `Failed to refresh token: ${String(error)}. Please re-authenticate using \`aws login\``;
+                        needsExternalAction = false;
                 }
-                throw new CredentialsProviderError(message, {
+                const accessDenied = new CredentialsProviderError(message, {
                     logger: this.logger,
                     tryNextLink: false,
                 });
+                throw needsExternalAction ? markUnrecoverable(accessDenied) : accessDenied;
+            }
+            if (error.name === "ValidationException") {
+                throw markUnrecoverable(new CredentialsProviderError(`Failed to refresh token: ${String(error)}. Please re-authenticate using \`aws login\``, { logger: this.logger, tryNextLink: false }));
+            }
+            if (rejected) {
+                throw new CredentialsProviderError(`Failed to refresh token after the current credentials were rejected: ${String(error)}`, { logger: this.logger, tryNextLink: false });
             }
             const tokenExpiry = new Date(freshToken.accessToken.expiresAt).getTime();
             if (tokenExpiry > Date.now()) {
+                if (cachedCredentialsValid) {
+                    throw new CredentialsProviderError(`Failed to refresh token: ${String(error)}`, {
+                        logger: this.logger,
+                        tryNextLink: false,
+                    });
+                }
                 this.logger?.warn?.(`Failed to refresh token: ${String(error)}. Using existing token until expiry.`);
                 return this.toCredentials(freshToken.accessToken);
             }
@@ -15649,11 +16224,13 @@ class LoginCredentialsFetcher {
             const tokenData = await promises.readFile(tokenFilePath, "utf8");
             const token = JSON.parse(tokenData);
             const missingFields = ["accessToken", "clientId", "refreshToken", "dpopKey"].filter((k) => !token[k]);
-            if (!token.accessToken?.accountId) {
-                missingFields.push("accountId");
+            const accessToken = token.accessToken ?? {};
+            missingFields.push(...["accessKeyId", "secretAccessKey", "sessionToken", "accountId"].filter((k) => !accessToken[k]));
+            if (Number.isNaN(new Date(accessToken.expiresAt).getTime())) {
+                missingFields.push("expiresAt");
             }
             if (missingFields.length > 0) {
-                throw new CredentialsProviderError(`Token validation failed, missing fields: ${missingFields.join(", ")}`, {
+                throw new CredentialsProviderError(`Token validation failed, missing or invalid fields: ${missingFields.join(", ")}`, {
                     logger: this.logger,
                     tryNextLink: false,
                 });
@@ -15661,10 +16238,10 @@ class LoginCredentialsFetcher {
             return token;
         }
         catch (error) {
-            throw new CredentialsProviderError(`Failed to load token from ${tokenFilePath}: ${String(error)}`, {
+            throw markUnrecoverable(new CredentialsProviderError(`Failed to load token from ${tokenFilePath}: ${String(error)}`, {
                 logger: this.logger,
                 tryNextLink: false,
-            });
+            }));
         }
     }
     async saveToken(token) {
@@ -15771,7 +16348,7 @@ class LoginCredentialsFetcher {
     }
 }
 
-const fromLoginCredentials = (init) => async ({ callerClientConfig } = {}) => {
+const fromLoginCredentials = (init) => createProfileKeyedRefreshProvider(({ callerClientConfig } = {}) => getProfileName({ profile: init?.profile ?? callerClientConfig?.profile }), async ({ callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid } = {}) => {
     init?.logger?.debug?.("@aws-sdk/credential-providers - fromLoginCredentials");
     const profiles = await parseKnownFiles(init || {});
     const profileName = getProfileName({
@@ -15785,9 +16362,9 @@ const fromLoginCredentials = (init) => async ({ callerClientConfig } = {}) => {
         });
     }
     const fetcher = new LoginCredentialsFetcher(profile, init, callerClientConfig);
-    const credentials = await fetcher.loadCredentials();
+    const credentials = await fetcher.loadCredentials(rejectedAccessKeyId, cachedCredentialsValid);
     return setCredentialFeature(credentials, "CREDENTIALS_LOGIN", "AD");
-};
+}, { logger: init?.logger });
 
 exports.fromLoginCredentials = fromLoginCredentials;
 
@@ -15799,87 +16376,68 @@ exports.fromLoginCredentials = fromLoginCredentials;
 
 var __webpack_unused_export__;
 const { ENV_KEY, ENV_SECRET, fromEnv } = __nccwpck_require__(5606);
-const { chain, CredentialsProviderError, ENV_PROFILE } = __nccwpck_require__(7291);
-
-const ENV_IMDS_DISABLED = "AWS_EC2_METADATA_DISABLED";
-const remoteProvider = async (init) => {
-    const { ENV_CMDS_FULL_URI, ENV_CMDS_RELATIVE_URI, fromContainerMetadata, fromInstanceMetadata } = __nccwpck_require__(566);
-    if (process.env[ENV_CMDS_RELATIVE_URI] || process.env[ENV_CMDS_FULL_URI]) {
-        init.logger?.debug("@aws-sdk/credential-provider-node - remoteProvider::fromHttp/fromContainerMetadata");
-        const { fromHttp } = __nccwpck_require__(8605);
-        return chain(fromHttp(init), fromContainerMetadata(init));
-    }
-    if (process.env[ENV_IMDS_DISABLED] && process.env[ENV_IMDS_DISABLED] !== "false") {
-        return async () => {
-            throw new CredentialsProviderError("EC2 Instance Metadata Service access disabled", { logger: init.logger });
-        };
-    }
-    init.logger?.debug("@aws-sdk/credential-provider-node - remoteProvider::fromInstanceMetadata");
-    return fromInstanceMetadata(init);
-};
+const { createCredentialRefreshProvider, memoizeFactory } = __nccwpck_require__(5152);
+const { CredentialsProviderError, ENV_PROFILE } = __nccwpck_require__(7291);
 
 function memoizeChain(providers, treatAsExpired) {
-    const chain = internalCreateChain(providers);
-    let activeLock;
-    let passiveLock;
-    let credentials;
-    let forceRefreshLock;
+    let selected;
+    let selecting;
+    const select = async (options) => {
+        const result = await selectCredentialProvider(providers, options);
+        if (typeof result.provider.invalidate === "function") {
+            selected = result.provider;
+        }
+        else if (!selected) {
+            const legacySource = async (refreshOptions) => {
+                const next = await selectCredentialProvider(providers, refreshOptions);
+                if (typeof next.provider.invalidate === "function") {
+                    selected = next.provider;
+                }
+                return next.credentials;
+            };
+            selected = memoizeLegacyProvider(legacySource, treatAsExpired, result.credentials);
+        }
+        return result.credentials;
+    };
     const provider = async (options) => {
-        if (options?.forceRefresh) {
-            if (!forceRefreshLock) {
-                forceRefreshLock = chain(options)
-                    .then((c) => {
-                    credentials = c;
-                })
-                    .finally(() => {
-                    forceRefreshLock = undefined;
-                });
+        const pinned = selected;
+        if (pinned) {
+            try {
+                return await pinned(options);
             }
-            await forceRefreshLock;
-            return credentials;
-        }
-        if (credentials?.expiration) {
-            if (credentials?.expiration?.getTime() < Date.now()) {
-                credentials = undefined;
-            }
-        }
-        if (activeLock) {
-            await activeLock;
-        }
-        else if (!credentials || treatAsExpired?.(credentials)) {
-            if (credentials) {
-                if (!passiveLock) {
-                    passiveLock = chain(options)
-                        .then((c) => {
-                        credentials = c;
-                    })
-                        .catch(() => {
-                    })
-                        .finally(() => {
-                        passiveLock = undefined;
-                    });
+            catch (err) {
+                if (!err?.tryNextLink || typeof pinned.invalidate !== "function") {
+                    throw err;
+                }
+                if (selected === pinned) {
+                    selected = undefined;
                 }
             }
-            else {
-                activeLock = chain(options)
-                    .then((c) => {
-                    credentials = c;
-                })
-                    .finally(() => {
-                    activeLock = undefined;
-                });
-                return provider(options);
+        }
+        if (selected) {
+            return selected(options);
+        }
+        const attempt = (selecting ??= select(options));
+        try {
+            return await attempt;
+        }
+        finally {
+            if (selecting === attempt) {
+                selecting = undefined;
             }
         }
-        return credentials;
     };
+    provider.memoized = true;
+    Object.defineProperty(provider, "invalidate", {
+        get: () => selected?.invalidate?.bind(selected),
+    });
     return provider;
 }
-const internalCreateChain = (providers) => async (awsIdentityProperties) => {
+const selectCredentialProvider = async (providers, options) => {
     let lastProviderError;
     for (const provider of providers) {
         try {
-            return await provider(awsIdentityProperties);
+            return { credentials: await provider(options), provider };
         }
         catch (err) {
             lastProviderError = err;
@@ -15890,6 +16448,76 @@ const internalCreateChain = (providers) => async (awsIdentityProperties) => {
         }
     }
     throw lastProviderError;
+};
+const memoizeLegacyProvider = (source, treatAsExpired, initialCredentials) => {
+    let activeLock;
+    let passiveLock;
+    let forceRefreshLock;
+    let credentials = initialCredentials;
+    const provider = async (options) => {
+        if (options?.forceRefresh) {
+            if (!forceRefreshLock) {
+                forceRefreshLock = source(options)
+                    .then((resolved) => {
+                    credentials = resolved;
+                })
+                    .finally(() => {
+                    forceRefreshLock = undefined;
+                });
+            }
+            await forceRefreshLock;
+            return credentials;
+        }
+        if (credentials?.expiration && credentials.expiration.getTime() < Date.now()) {
+            credentials = undefined;
+        }
+        if (activeLock) {
+            await activeLock;
+        }
+        else if (!credentials || treatAsExpired(credentials)) {
+            if (credentials) {
+                passiveLock ??= source(options)
+                    .then((resolved) => {
+                    credentials = resolved;
+                })
+                    .catch(() => {
+                })
+                    .finally(() => {
+                    passiveLock = undefined;
+                });
+            }
+            else {
+                activeLock = source(options)
+                    .then((resolved) => {
+                    credentials = resolved;
+                })
+                    .finally(() => {
+                    activeLock = undefined;
+                });
+                return provider(options);
+            }
+        }
+        return credentials;
+    };
+    return provider;
+};
+
+const ENV_IMDS_DISABLED = "AWS_EC2_METADATA_DISABLED";
+const remoteProvider = async (init) => {
+    const { ENV_CMDS_FULL_URI, ENV_CMDS_RELATIVE_URI, fromContainerMetadata, fromInstanceMetadataSource } = __nccwpck_require__(566);
+    if (process.env[ENV_CMDS_RELATIVE_URI] || process.env[ENV_CMDS_FULL_URI]) {
+        init.logger?.debug("@aws-sdk/credential-provider-node - remoteProvider::fromHttp/fromContainerMetadata");
+        const { fromHttp } = __nccwpck_require__(8605);
+        const container = createCredentialRefreshProvider(fromContainerMetadata(init), { logger: init.logger });
+        return memoizeChain([fromHttp(init), container], () => false);
+    }
+    if (process.env[ENV_IMDS_DISABLED] && process.env[ENV_IMDS_DISABLED] !== "false") {
+        return async () => {
+            throw new CredentialsProviderError("EC2 Instance Metadata Service access disabled", { logger: init.logger });
+        };
+    }
+    init.logger?.debug("@aws-sdk/credential-provider-node - remoteProvider::fromInstanceMetadata");
+    return createCredentialRefreshProvider(fromInstanceMetadataSource(init), { logger: init.logger });
 };
 
 let multipleCredentialSourceWarningEmitted = false;
@@ -15923,34 +16551,36 @@ const defaultProvider = (init = {}) => memoizeChain([
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromEnv");
         return fromEnv(init)();
     },
-    async (awsIdentityProperties) => {
+    memoizeFactory(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromSSO");
         const { ssoStartUrl, ssoAccountId, ssoRegion, ssoRoleName, ssoSession } = init;
         if (!ssoStartUrl && !ssoAccountId && !ssoRegion && !ssoRoleName && !ssoSession) {
-            throw new CredentialsProviderError("Skipping SSO provider in default chain (inputs do not include SSO fields).", { logger: init.logger });
+            return async () => {
+                throw new CredentialsProviderError("Skipping SSO provider in default chain (inputs do not include SSO fields).", { logger: init.logger });
+            };
         }
         const { fromSSO } = __nccwpck_require__(998);
-        return fromSSO(init)(awsIdentityProperties);
-    },
-    async (awsIdentityProperties) => {
+        return fromSSO(init);
+    }),
+    memoizeFactory(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromIni");
         const { fromIni } = __nccwpck_require__(5869);
-        return fromIni(init)(awsIdentityProperties);
-    },
-    async (awsIdentityProperties) => {
+        return fromIni(init);
+    }),
+    memoizeFactory(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromProcess");
         const { fromProcess } = __nccwpck_require__(5360);
-        return fromProcess(init)(awsIdentityProperties);
-    },
-    async (awsIdentityProperties) => {
+        return fromProcess(init);
+    }),
+    memoizeFactory(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromTokenFile");
         const { fromTokenFile } = __nccwpck_require__(9956);
-        return fromTokenFile(init)(awsIdentityProperties);
-    },
-    async () => {
+        return fromTokenFile(init);
+    }),
+    memoizeFactory(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::remoteProvider");
-        return (await remoteProvider(init))();
-    },
+        return remoteProvider(init);
+    }),
     async () => {
         throw new CredentialsProviderError("Could not load credentials from any providers", {
             tryNextLink: false,
@@ -16055,8 +16685,8 @@ exports.fromProcess = fromProcess;
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
 var __webpack_unused_export__;
+const { markUnrecoverable, setCredentialFeature, createProfileKeyedRefreshProvider } = __nccwpck_require__(5152);
 const { CredentialsProviderError, getSSOTokenFromFile, getProfileName, parseKnownFiles, loadSsoSessionData } = __nccwpck_require__(7291);
-const { setCredentialFeature } = __nccwpck_require__(5152);
 const { fromSso } = __nccwpck_require__(5433);
 
 const isSsoProfile = (arg) => arg &&
@@ -16067,7 +16697,7 @@ const isSsoProfile = (arg) => arg &&
         typeof arg.sso_role_name === "string");
 
 const SHOULD_FAIL_CREDENTIAL_CHAIN = false;
-const resolveSSOCredentials = async ({ ssoStartUrl, ssoSession, ssoAccountId, ssoRegion, ssoRoleName, ssoClient, clientConfig, parentClientConfig, callerClientConfig, profile, filepath, configFilepath, ignoreCache, logger, }) => {
+const resolveSSOCredentials = async ({ ssoStartUrl, ssoSession, ssoAccountId, ssoRegion, ssoRoleName, ssoClient, clientConfig, parentClientConfig, callerClientConfig, profile, filepath, configFilepath, ignoreCache, logger, cachedCredentialsValid, }) => {
     let token;
     const refreshMessage = `To refresh this SSO session run aws sso login with the corresponding profile.`;
     if (ssoSession) {
@@ -16087,10 +16717,12 @@ const resolveSSOCredentials = async ({ ssoStartUrl, ssoSession, ssoAccountId, ss
             };
         }
         catch (e) {
-            throw new CredentialsProviderError(e.message, {
-                tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
-                logger,
-            });
+            const failure = e?.name === "TokenProviderError"
+                ? await classifyTokenFailure(ssoSession, cachedCredentialsValid)
+                : "recoverable";
+            const message = failure === "expired" ? `${TOKEN_NOT_REFRESHED} ${e.message}` : e.message;
+            const error = new CredentialsProviderError(message, { tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN, logger });
+            throw failure === "unrecoverable" ? markUnrecoverable(error) : error;
         }
     }
     else {
@@ -16098,17 +16730,29 @@ const resolveSSOCredentials = async ({ ssoStartUrl, ssoSession, ssoAccountId, ss
             token = await getSSOTokenFromFile(ssoStartUrl);
         }
         catch (e) {
-            throw new CredentialsProviderError(`The SSO session associated with this profile is invalid. ${refreshMessage}`, {
+            throw markUnrecoverable(new CredentialsProviderError(`The SSO session associated with this profile is invalid. ${refreshMessage}`, {
+                tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
+                logger,
+            }));
+        }
+        if (!token?.accessToken || Number.isNaN(new Date(token.expiresAt).getTime())) {
+            throw markUnrecoverable(new CredentialsProviderError(`The SSO session associated with this profile is invalid. ${refreshMessage}`, {
+                tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
+                logger,
+            }));
+        }
+    }
+    if (new Date(token.expiresAt).getTime() - Date.now() <= 0) {
+        if (cachedCredentialsValid) {
+            throw new CredentialsProviderError(`${TOKEN_NOT_REFRESHED} ${refreshMessage}`, {
                 tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
                 logger,
             });
         }
-    }
-    if (new Date(token.expiresAt).getTime() - Date.now() <= 0) {
-        throw new CredentialsProviderError(`The SSO session associated with this profile has expired. ${refreshMessage}`, {
+        throw markUnrecoverable(new CredentialsProviderError(`The SSO session associated with this profile has expired. ${refreshMessage}`, {
             tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
             logger,
-        });
+        }));
     }
     const { accessToken } = token;
     const { SSOClient, GetRoleCredentialsCommand } = __nccwpck_require__(3707);
@@ -16127,10 +16771,11 @@ const resolveSSOCredentials = async ({ ssoStartUrl, ssoSession, ssoAccountId, ss
         }));
     }
     catch (e) {
-        throw new CredentialsProviderError(e, {
+        const error = new CredentialsProviderError(e, {
             tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
             logger,
         });
+        throw e?.name === "UnauthorizedException" ? markUnrecoverable(error) : error;
     }
     const { roleCredentials: { accessKeyId, secretAccessKey, sessionToken, expiration, credentialScope, accountId } = {}, } = ssoResp;
     if (!accessKeyId || !secretAccessKey || !sessionToken || !expiration) {
@@ -16155,6 +16800,24 @@ const resolveSSOCredentials = async ({ ssoStartUrl, ssoSession, ssoAccountId, ss
     }
     return credentials;
 };
+const classifyTokenFailure = async (ssoSession, cachedCredentialsValid) => {
+    let token;
+    try {
+        token = await getSSOTokenFromFile(ssoSession);
+    }
+    catch {
+        return "unrecoverable";
+    }
+    const expiresAtMs = new Date(token?.expiresAt).getTime();
+    if (!token?.accessToken || Number.isNaN(expiresAtMs)) {
+        return "unrecoverable";
+    }
+    if (expiresAtMs > Date.now()) {
+        return "recoverable";
+    }
+    return cachedCredentialsValid ? "expired" : "unrecoverable";
+};
+const TOKEN_NOT_REFRESHED = "The SSO token has expired and could not be refreshed.";
 
 const validateSsoProfile = (profile, logger) => {
     const { sso_start_url, sso_account_id, sso_region, sso_role_name } = profile;
@@ -16165,7 +16828,7 @@ const validateSsoProfile = (profile, logger) => {
     return profile;
 };
 
-const fromSSO = (init = {}) => async ({ callerClientConfig } = {}) => {
+const fromSSO = (init = {}) => createProfileKeyedRefreshProvider(({ callerClientConfig } = {}) => getProfileName({ profile: init.profile ?? callerClientConfig?.profile }), async ({ callerClientConfig, cachedCredentialsValid } = {}) => {
     init.logger?.debug("@aws-sdk/credential-provider-sso - fromSSO");
     const { ssoStartUrl, ssoAccountId, ssoRegion, ssoRoleName, ssoSession } = init;
     const { ssoClient } = init;
@@ -16218,6 +16881,7 @@ const fromSSO = (init = {}) => async ({ callerClientConfig } = {}) => {
             configFilepath: init.configFilepath,
             ignoreCache: init.ignoreCache,
             logger: init.logger,
+            cachedCredentialsValid,
         });
     }
     else if (!ssoStartUrl || !ssoAccountId || !ssoRegion || !ssoRoleName) {
@@ -16240,9 +16904,10 @@ const fromSSO = (init = {}) => async ({ callerClientConfig } = {}) => {
             configFilepath: init.configFilepath,
             ignoreCache: init.ignoreCache,
             logger: init.logger,
+            cachedCredentialsValid,
         });
     }
-};
+}, { logger: init.logger });
 
 exports.fromSSO = fromSSO;
 __webpack_unused_export__ = isSsoProfile;
@@ -16264,11 +16929,11 @@ exports.SSOClient = SSOClient;
 /***/ 9956
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
-const { setCredentialFeature } = __nccwpck_require__(5152);
+const { createCredentialRefreshProvider, markUnrecoverableStsError, setCredentialFeature } = __nccwpck_require__(5152);
 const { CredentialsProviderError, externalDataInterceptor } = __nccwpck_require__(7291);
 const { readFileSync } = __nccwpck_require__(3024);
 
-const fromWebToken = (init) => async (awsIdentityProperties) => {
+const fromWebToken = (init) => createCredentialRefreshProvider(async (awsIdentityProperties) => {
     init.logger?.debug("@aws-sdk/credential-provider-web-identity - fromWebToken");
     const { roleArn, roleSessionName, webIdentityToken, providerId, policyArns, policy, durationSeconds } = init;
     let { roleAssumerWithWebIdentity } = init;
@@ -16283,21 +16948,26 @@ const fromWebToken = (init) => async (awsIdentityProperties) => {
             },
         }, init.clientPlugins);
     }
-    return roleAssumerWithWebIdentity({
-        RoleArn: roleArn,
-        RoleSessionName: roleSessionName ?? `aws-sdk-js-session-${Date.now()}`,
-        WebIdentityToken: webIdentityToken,
-        ProviderId: providerId,
-        PolicyArns: policyArns,
-        Policy: policy,
-        DurationSeconds: durationSeconds,
-    });
-};
+    try {
+        return await roleAssumerWithWebIdentity({
+            RoleArn: roleArn,
+            RoleSessionName: roleSessionName ?? `aws-sdk-js-session-${Date.now()}`,
+            WebIdentityToken: webIdentityToken,
+            ProviderId: providerId,
+            PolicyArns: policyArns,
+            Policy: policy,
+            DurationSeconds: durationSeconds,
+        });
+    }
+    catch (error) {
+        throw markUnrecoverableStsError(error);
+    }
+}, { logger: init.logger });
 
 const ENV_TOKEN_FILE = "AWS_WEB_IDENTITY_TOKEN_FILE";
 const ENV_ROLE_ARN = "AWS_ROLE_ARN";
 const ENV_ROLE_SESSION_NAME = "AWS_ROLE_SESSION_NAME";
-const fromTokenFile = (init = {}) => async (awsIdentityProperties) => {
+const fromTokenFile = (init = {}) => createCredentialRefreshProvider(async (awsIdentityProperties) => {
     init.logger?.debug("@aws-sdk/credential-provider-web-identity - fromTokenFile");
     const webIdentityTokenFile = init?.webIdentityTokenFile ?? process.env[ENV_TOKEN_FILE];
     const roleArn = init?.roleArn ?? process.env[ENV_ROLE_ARN];
@@ -16318,7 +16988,7 @@ const fromTokenFile = (init = {}) => async (awsIdentityProperties) => {
         setCredentialFeature(credentials, "CREDENTIALS_ENV_VARS_STS_WEB_ID_TOKEN", "h");
     }
     return credentials;
-};
+}, { logger: init.logger });
 
 exports.fromTokenFile = fromTokenFile;
 exports.fromWebToken = fromWebToken;
@@ -16331,6 +17001,7 @@ exports.fromWebToken = fromWebToken;
 
 var __webpack_unused_export__;
 const { ProviderError, CredentialsProviderError, loadConfig, NODE_REGION_CONFIG_FILE_OPTIONS } = __nccwpck_require__(7291);
+const { memoizeFactory, createCredentialRefreshProvider, setCredentialFeature, getCredentialRequestOptions, markUnrecoverableStsError } = __nccwpck_require__(5152);
 const { normalizeProvider } = __nccwpck_require__(402);
 
 const createCredentialChain = (...credentialProviders) => {
@@ -16374,25 +17045,26 @@ const propertyProviderChain = (...providers) => async (awsIdentityProperties) =>
 };
 
 const fromCognitoIdentity = (options) => {
-    return async (args) => {
+    return memoizeFactory(async () => {
         const { fromCognitoIdentity: _fromCognitoIdentity } = __nccwpck_require__(5081);
-        return _fromCognitoIdentity(options)(args);
-    };
+        return _fromCognitoIdentity(options);
+    });
 };
 
 const fromCognitoIdentityPool = (options) => {
-    return async (args) => {
+    return memoizeFactory(async () => {
         const { fromCognitoIdentityPool: _fromCognitoIdentityPool } = __nccwpck_require__(5081);
-        return _fromCognitoIdentityPool(options)(args);
-    };
+        return _fromCognitoIdentityPool(options);
+    });
 };
 
 const fromContainerMetadata = (init) => {
-    return async (props) => {
+    return memoizeFactory(async () => {
         init?.logger?.debug("@smithy/credential-provider-imds", "fromContainerMetadata");
         const { fromContainerMetadata: _fromContainerMetadata } = __nccwpck_require__(566);
-        return _fromContainerMetadata(init)();
-    };
+        const source = _fromContainerMetadata(init);
+        return createCredentialRefreshProvider(source, { logger: init?.logger });
+    });
 };
 
 const fromEnv = (init) => {
@@ -16403,44 +17075,51 @@ const fromEnv = (init) => {
 };
 
 const fromHttp = (options = {}) => {
-    return async (args) => {
+    return memoizeFactory(async () => {
         const { fromHttp: _fromHttp } = __nccwpck_require__(8605);
-        return _fromHttp(options)(args);
-    };
+        return _fromHttp(options);
+    });
 };
 
 const fromIni = (init = {}) => {
-    return async (args) => {
+    return memoizeFactory(async () => {
         const { fromIni: _fromIni } = __nccwpck_require__(5869);
-        return _fromIni({ ...init })(args);
-    };
+        return _fromIni({ ...init });
+    });
 };
 
 const fromInstanceMetadata = (init) => {
-    return async (props) => {
+    return memoizeFactory(async () => {
         init?.logger?.debug("@smithy/credential-provider-imds", "fromInstanceMetadata");
-        const { setCredentialFeature } = __nccwpck_require__(5152);
-        const { fromInstanceMetadata: _fromInstanceMetadata } = __nccwpck_require__(566);
-        return _fromInstanceMetadata(init)().then((creds) => setCredentialFeature(creds, "CREDENTIALS_IMDS", "0"));
-    };
+        const { fromInstanceMetadataSource } = __nccwpck_require__(566);
+        const source = fromInstanceMetadataSource(init);
+        return createCredentialRefreshProvider(async () => setCredentialFeature(await source(), "CREDENTIALS_IMDS", "0"), {
+            logger: init?.logger,
+        });
+    });
 };
 
 const fromLoginCredentials = (init) => {
-    return async (args) => {
+    return memoizeFactory(async () => {
         const { fromLoginCredentials: _fromLoginCredentials } = __nccwpck_require__(4072);
-        return _fromLoginCredentials({ ...init })(args);
-    };
+        return _fromLoginCredentials({ ...init });
+    });
 };
 
 const fromNodeProviderChain = (init = {}) => {
     let chain;
-    return async (args) => {
+    const provider = async (args) => {
         if (!chain) {
             const { defaultProvider } = __nccwpck_require__(5861);
             chain = defaultProvider({ ...init });
         }
         return chain(args);
     };
+    provider.memoized = true;
+    Object.defineProperty(provider, "invalidate", {
+        get: () => chain?.invalidate?.bind(chain),
+    });
+    return provider;
 };
 
 const fromProcess = (init) => {
@@ -16451,21 +17130,24 @@ const fromProcess = (init) => {
 };
 
 const fromSSO = (init = {}) => {
-    return async (args) => {
+    return memoizeFactory(async () => {
         const { fromSSO: _fromSSO } = __nccwpck_require__(998);
-        return _fromSSO({ ...init })(args);
-    };
+        return _fromSSO({ ...init });
+    });
 };
 
 const ASSUME_ROLE_DEFAULT_REGION = "us-east-1";
 const fromTemporaryCredentials$1 = (options, credentialDefaultProvider, regionProvider) => {
     let stsClient;
-    return async (awsIdentityProperties = {}) => {
+    return createCredentialRefreshProvider(async (awsIdentityProperties = {}) => {
         const { callerClientConfig } = awsIdentityProperties;
         const profile = options.clientConfig?.profile ?? callerClientConfig?.profile;
         const logger = options.logger ?? callerClientConfig?.logger;
         logger?.debug("@aws-sdk/credential-providers - fromTemporaryCredentials (STS)");
-        const params = { ...options.params, RoleSessionName: options.params.RoleSessionName ?? "aws-sdk-js-" + Date.now() };
+        const params = {
+            ...options.params,
+            RoleSessionName: options.params.RoleSessionName ?? "aws-sdk-js-" + Date.now(),
+        };
         if (params?.SerialNumber) {
             if (!options.mfaCodeProvider) {
                 throw new CredentialsProviderError(`Temporary credential requires multi-factor authentication, but no MFA code callback was provided.`, {
@@ -16548,7 +17230,13 @@ const fromTemporaryCredentials$1 = (options, credentialDefaultProvider, regionPr
                 stsClient.middlewareStack.use(plugin);
             }
         }
-        const { Credentials } = await stsClient.send(new AssumeRoleCommand(params));
+        let Credentials;
+        try {
+            ({ Credentials } = await stsClient.send(new AssumeRoleCommand(params), getCredentialRequestOptions()));
+        }
+        catch (error) {
+            throw markUnrecoverableStsError(error);
+        }
         if (!Credentials || !Credentials.AccessKeyId || !Credentials.SecretAccessKey) {
             throw new CredentialsProviderError(`Invalid response from STS.assumeRole call with role ${params.RoleArn}`, {
                 logger,
@@ -16561,7 +17249,7 @@ const fromTemporaryCredentials$1 = (options, credentialDefaultProvider, regionPr
             expiration: Credentials.Expiration,
             credentialScope: Credentials.CredentialScope,
         };
-    };
+    }, { logger: options.logger });
 };
 const filterRequestHandler = (requestHandler) => {
     return requestHandler?.metadata?.handlerProtocol === "h2" ? undefined : requestHandler;
@@ -16585,17 +17273,17 @@ const fromTemporaryCredentials = (options) => {
 };
 
 const fromTokenFile = (init = {}) => {
-    return async (args) => {
+    return memoizeFactory(async () => {
         const { fromTokenFile: _fromTokenFile } = __nccwpck_require__(9956);
-        return _fromTokenFile({ ...init })(args);
-    };
+        return _fromTokenFile({ ...init });
+    });
 };
 
 const fromWebToken = (init) => {
-    return async (args) => {
+    return memoizeFactory(async () => {
         const { fromWebToken: _fromWebToken } = __nccwpck_require__(9956);
-        return _fromWebToken({ ...init })(args);
-    };
+        return _fromWebToken({ ...init });
+    });
 };
 
 __webpack_unused_export__ = createCredentialChain;
@@ -16632,7 +17320,7 @@ exports.STSClient = STSClient;
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
 var __webpack_unused_export__;
-const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
+const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, ncDefaultConfigProvider, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
 const { NoAuthSigner, getHttpAuthSchemeEndpointRuleSetPlugin, DefaultIdentityProviderConfig, getHttpSigningPlugin } = __nccwpck_require__(402);
 const { normalizeProvider, getSmithyContext, ServiceException, NoOpLogger, emitWarningIfUnsupportedVersion, loadConfigsForDefaultMode, getDefaultExtensionConfiguration, resolveDefaultRuntimeConfig, Client, makeBuilder, createAggregatedClient } = __nccwpck_require__(2658);
 const { Command: $Command } = __nccwpck_require__(2658);
@@ -16717,7 +17405,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.6";
+var version = "3.998.9";
 var packageInfo = {
 	version: version};
 
@@ -17116,7 +17804,7 @@ const getRuntimeConfig = (config) => {
         defaultUserAgentProvider: config?.defaultUserAgentProvider ?? createDefaultUserAgentProvider({ serviceId: clientSharedValues.serviceId, clientVersion: packageInfo.version }),
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ??
             loadConfig({
                 ...NODE_RETRY_MODE_CONFIG_OPTIONS,
@@ -17267,7 +17955,7 @@ __webpack_unused_export__ = errorTypeRegistries;
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
 var __webpack_unused_export__;
-const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
+const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, ncDefaultConfigProvider, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
 const { NoAuthSigner, getHttpAuthSchemeEndpointRuleSetPlugin, DefaultIdentityProviderConfig, getHttpSigningPlugin } = __nccwpck_require__(402);
 const { normalizeProvider, getSmithyContext, ServiceException, NoOpLogger, emitWarningIfUnsupportedVersion, loadConfigsForDefaultMode, getDefaultExtensionConfiguration, resolveDefaultRuntimeConfig, Client, makeBuilder, createAggregatedClient } = __nccwpck_require__(2658);
 const { Command: $Command } = __nccwpck_require__(2658);
@@ -17347,7 +18035,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.6";
+var version = "3.998.9";
 var packageInfo = {
 	version: version};
 
@@ -17710,7 +18398,7 @@ const getRuntimeConfig = (config) => {
         defaultUserAgentProvider: config?.defaultUserAgentProvider ?? createDefaultUserAgentProvider({ serviceId: clientSharedValues.serviceId, clientVersion: packageInfo.version }),
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ??
             loadConfig({
                 ...NODE_RETRY_MODE_CONFIG_OPTIONS,
@@ -17879,7 +18567,7 @@ __webpack_unused_export__ = errorTypeRegistries;
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
 var __webpack_unused_export__;
-const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
+const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, ncDefaultConfigProvider, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
 const { NoAuthSigner, getHttpAuthSchemeEndpointRuleSetPlugin, DefaultIdentityProviderConfig, getHttpSigningPlugin } = __nccwpck_require__(402);
 const { normalizeProvider, getSmithyContext, ServiceException, NoOpLogger, emitWarningIfUnsupportedVersion, loadConfigsForDefaultMode, getDefaultExtensionConfiguration, resolveDefaultRuntimeConfig, Client, makeBuilder, createAggregatedClient } = __nccwpck_require__(2658);
 const { Command: $Command } = __nccwpck_require__(2658);
@@ -17959,7 +18647,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.6";
+var version = "3.998.9";
 var packageInfo = {
 	version: version};
 
@@ -18416,7 +19104,7 @@ const getRuntimeConfig = (config) => {
         defaultUserAgentProvider: config?.defaultUserAgentProvider ?? createDefaultUserAgentProvider({ serviceId: clientSharedValues.serviceId, clientVersion: packageInfo.version }),
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ??
             loadConfig({
                 ...NODE_RETRY_MODE_CONFIG_OPTIONS,
@@ -18574,7 +19262,7 @@ __webpack_unused_export__ = errorTypeRegistries;
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
 var __webpack_unused_export__;
-const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
+const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, ncDefaultConfigProvider, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin } = __nccwpck_require__(5152);
 const { NoAuthSigner, getHttpAuthSchemeEndpointRuleSetPlugin, DefaultIdentityProviderConfig, getHttpSigningPlugin } = __nccwpck_require__(402);
 const { normalizeProvider, getSmithyContext, ServiceException, NoOpLogger, emitWarningIfUnsupportedVersion, loadConfigsForDefaultMode, getDefaultExtensionConfiguration, resolveDefaultRuntimeConfig, Client, makeBuilder, createAggregatedClient } = __nccwpck_require__(2658);
 const { Command: $Command } = __nccwpck_require__(2658);
@@ -18654,7 +19342,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.6";
+var version = "3.998.9";
 var packageInfo = {
 	version: version};
 
@@ -18923,7 +19611,7 @@ const getRuntimeConfig = (config) => {
         defaultUserAgentProvider: config?.defaultUserAgentProvider ?? createDefaultUserAgentProvider({ serviceId: clientSharedValues.serviceId, clientVersion: packageInfo.version }),
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ??
             loadConfig({
                 ...NODE_RETRY_MODE_CONFIG_OPTIONS,
@@ -19056,7 +19744,7 @@ __webpack_unused_export__ = errorTypeRegistries;
 (__unused_webpack_module, exports, __nccwpck_require__) {
 
 var __webpack_unused_export__;
-const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin, setCredentialFeature, stsRegionDefaultResolver } = __nccwpck_require__(5152);
+const { awsEndpointFunctions, emitWarningIfUnsupportedVersion: emitWarningIfUnsupportedVersion$1, createDefaultUserAgentProvider, getDefaultSocketTimeout, NODE_APP_ID_CONFIG_OPTIONS, ncDefaultConfigProvider, getAwsRegionExtensionConfiguration, resolveAwsRegionExtensionConfiguration, resolveUserAgentConfig, resolveHostHeaderConfig, getUserAgentPlugin, getHostHeaderPlugin, getLoggerPlugin, getRecursionDetectionPlugin, getCredentialRequestOptions, setCredentialFeature, stsRegionDefaultResolver } = __nccwpck_require__(5152);
 const { NoAuthSigner, getHttpAuthSchemeEndpointRuleSetPlugin, DefaultIdentityProviderConfig, getHttpSigningPlugin } = __nccwpck_require__(402);
 const { normalizeProvider, getSmithyContext, ServiceException, NoOpLogger, emitWarningIfUnsupportedVersion, loadConfigsForDefaultMode, getDefaultExtensionConfiguration, resolveDefaultRuntimeConfig, Client, makeBuilder, createAggregatedClient } = __nccwpck_require__(2658);
 const { Command: $Command } = __nccwpck_require__(2658);
@@ -19316,7 +20004,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.998.6";
+var version = "3.998.9";
 var packageInfo = {
 	version: version};
 
@@ -19589,8 +20277,8 @@ var AssumeRoleResponse$ = [3, n0, _ARRs,
 ];
 var AssumeRoleWithWebIdentityRequest$ = [3, n0, _ARWWIR,
     0,
-    [_RA, _RSN, _WIT, _PI, _PA, _P, _DS, _MSTS],
-    [0, 0, [() => clientTokenType, 0], 0, () => policyDescriptorListType, 0, 1, 1], 3
+    [_RA, _WIT, _RSN, _PI, _PA, _P, _DS, _MSTS],
+    [0, [() => clientTokenType, 0], 0, 0, () => policyDescriptorListType, 0, 1, 1], 2
 ];
 var AssumeRoleWithWebIdentityResponse$ = [3, n0, _ARWWIRs,
     0,
@@ -19736,7 +20424,7 @@ const getRuntimeConfig = (config) => {
         ],
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ??
             loadConfig({
                 ...NODE_RETRY_MODE_CONFIG_OPTIONS,
@@ -19888,7 +20576,7 @@ const getDefaultRoleAssumer$1 = (stsOptions, STSClient) => {
                 logger: logger,
             });
         }
-        const { Credentials, AssumedRoleUser } = await stsClient.send(new AssumeRoleCommand(params));
+        const { Credentials, AssumedRoleUser } = await stsClient.send(new AssumeRoleCommand(params), getCredentialRequestOptions());
         if (!Credentials || !Credentials.AccessKeyId || !Credentials.SecretAccessKey) {
             throw new Error(`Invalid response from STS.assumeRole call with role ${params.RoleArn}`);
         }
@@ -19924,7 +20612,7 @@ const getDefaultRoleAssumerWithWebIdentity$1 = (stsOptions, STSClient) => {
                 logger: logger,
             });
         }
-        const { Credentials, AssumedRoleUser } = await stsClient.send(new AssumeRoleWithWebIdentityCommand(params));
+        const { Credentials, AssumedRoleUser } = await stsClient.send(new AssumeRoleWithWebIdentityCommand(params), getCredentialRequestOptions());
         if (!Credentials || !Credentials.AccessKeyId || !Credentials.SecretAccessKey) {
             throw new Error(`Invalid response from STS.assumeRoleWithWebIdentity call with role ${params.RoleArn}`);
         }
@@ -24934,9 +25622,11 @@ class Crc32Js {
     digestLength = 4;
     checksum = ONES;
     update(data) {
+        let checksum = this.checksum;
         for (let i = 0; i < data.length; ++i) {
-            this.checksum = (this.checksum >>> 8) ^ CRC32_TABLE[(this.checksum ^ data[i]) & 0xff];
+            checksum = (checksum >>> 8) ^ CRC32_TABLE[(checksum ^ data[i]) & 0xff];
         }
+        this.checksum = checksum;
     }
     digestSync() {
         return (this.checksum ^ ONES) >>> 0;
@@ -25212,11 +25902,17 @@ function toBuffer(data) {
     return Buffer.from(data);
 }
 
+const DEFAULT_OPTIONS = {
+    maxPendingBytes: 8 * 1024 * 1024,
+};
+const resolveShaWebCryptoOptions = (options = {}) => ({
+    maxPendingBytes: options.maxPendingBytes ?? DEFAULT_OPTIONS.maxPendingBytes,
+});
+
 const { digest, sign, importKey } = globalThis?.crypto?.subtle ?? {};
 const subtle = typeof digest === "function" && typeof sign === "function" && typeof importKey === "function"
     ? globalThis.crypto.subtle
     : undefined;
-const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 class Sha256WebCrypto {
     digestLength = 32;
     secret;
@@ -25224,10 +25920,20 @@ class Sha256WebCrypto {
     pendingBytes = 0;
     fallback;
     finished = false;
-    constructor(secret) {
+    options;
+    static withOptions(options) {
+        const resolved = resolveShaWebCryptoOptions(options);
+        return class extends this {
+            constructor(secret) {
+                super(secret, resolved);
+            }
+        };
+    }
+    constructor(secret, options) {
         if (secret) {
             this.secret = toUint8Array(secret);
         }
+        this.options = resolveShaWebCryptoOptions(options);
     }
     update(data) {
         if (this.finished) {
@@ -25239,7 +25945,7 @@ class Sha256WebCrypto {
         }
         this.pending.push(data.slice());
         this.pendingBytes += data.byteLength;
-        if (this.pendingBytes >= MAX_PENDING_BYTES) {
+        if (this.pendingBytes >= this.options.maxPendingBytes) {
             this.switchToFallback();
         }
     }
@@ -25296,6 +26002,7 @@ __webpack_unused_export__ = blobHasher;
 __webpack_unused_export__ = blobReader;
 __webpack_unused_export__ = fileStreamHasher;
 __webpack_unused_export__ = readableStreamHasher;
+__webpack_unused_export__ = resolveShaWebCryptoOptions;
 
 
 /***/ },
@@ -28373,9 +29080,15 @@ class HeaderMarshaller {
     parse(headers) {
         const out = {};
         let position = 0;
+        const bytes = (length) => {
+            if (position + length > headers.byteLength) {
+                throw new Error("@smithy/core/event-streams - header extends past the end of the header section");
+            }
+            return new Uint8Array(headers.buffer, headers.byteOffset + position, length);
+        };
         while (position < headers.byteLength) {
             const nameLength = headers.getUint8(position++);
-            const name = this.toUtf8(new Uint8Array(headers.buffer, headers.byteOffset + position, nameLength));
+            const name = this.toUtf8(bytes(nameLength));
             position += nameLength;
             switch (headers.getUint8(position++)) {
                 case 0:
@@ -28413,7 +29126,7 @@ class HeaderMarshaller {
                 case 5:
                     out[name] = {
                         type: LONG_TAG,
-                        value: new Int64(new Uint8Array(headers.buffer, headers.byteOffset + position, 8)),
+                        value: new Int64(bytes(8)),
                     };
                     position += 8;
                     break;
@@ -28422,7 +29135,7 @@ class HeaderMarshaller {
                     position += 2;
                     out[name] = {
                         type: BINARY_TAG,
-                        value: new Uint8Array(headers.buffer, headers.byteOffset + position, binaryLength),
+                        value: bytes(binaryLength),
                     };
                     position += binaryLength;
                     break;
@@ -28431,19 +29144,19 @@ class HeaderMarshaller {
                     position += 2;
                     out[name] = {
                         type: STRING_TAG,
-                        value: this.toUtf8(new Uint8Array(headers.buffer, headers.byteOffset + position, stringLength)),
+                        value: this.toUtf8(bytes(stringLength)),
                     };
                     position += stringLength;
                     break;
                 case 8:
                     out[name] = {
                         type: TIMESTAMP_TAG,
-                        value: new Date(new Int64(new Uint8Array(headers.buffer, headers.byteOffset + position, 8)).valueOf()),
+                        value: new Date(new Int64(bytes(8)).valueOf()),
                     };
                     position += 8;
                     break;
                 case 9:
-                    const uuidBytes = new Uint8Array(headers.buffer, headers.byteOffset + position, 16);
+                    const uuidBytes = bytes(16);
                     position += 16;
                     out[name] = {
                         type: UUID_TAG,
@@ -28927,11 +29640,22 @@ class EventStreamSerde {
                     break;
                 }
             }
-            const { additionalHeaders, body, eventType, explicitPayloadContentType } = this.writeEventBody(unionMember, unionSchema, event);
+            const { additionalHeaders, body, eventType, explicitPayloadContentType, hasPayload } = this.writeEventBody(unionMember, unionSchema, event);
+            const eventSchema = unionSchema.getMemberSchemas()[unionMember];
+            const isError = Boolean(eventSchema?.isStructSchema() && eventSchema.getMergedTraits().error);
             const headers = {
-                ":event-type": { type: "string", value: eventType },
-                ":message-type": { type: "string", value: "event" },
-                ":content-type": { type: "string", value: explicitPayloadContentType ?? defaultContentType },
+                ...(isError
+                    ? {
+                        ":message-type": { type: "string", value: "exception" },
+                        ":exception-type": { type: "string", value: eventType },
+                    }
+                    : {
+                        ":event-type": { type: "string", value: eventType },
+                        ":message-type": { type: "string", value: "event" },
+                    }),
+                ...(hasPayload
+                    ? { ":content-type": { type: "string", value: explicitPayloadContentType ?? defaultContentType } }
+                    : {}),
                 ...additionalHeaders,
             };
             return {
@@ -28971,9 +29695,11 @@ class EventStreamSerde {
                 if (eventStreamSchema.isStructSchema()) {
                     const out = {};
                     let hasBindings = false;
+                    let hasExplicitPayload = false;
                     for (const [name, member] of eventStreamSchema.structIterator()) {
                         const { eventHeader, eventPayload } = member.getMergedTraits();
                         hasBindings = hasBindings || Boolean(eventHeader || eventPayload);
+                        hasExplicitPayload = hasExplicitPayload || Boolean(eventPayload);
                         if (eventPayload) {
                             if (member.isBlobSchema()) {
                                 out[name] = body;
@@ -29001,6 +29727,10 @@ class EventStreamSerde {
                                 }
                             }
                         }
+                    }
+                    if (hasBindings && !hasExplicitPayload && body.byteLength > 0) {
+                        const implicitPayload = await this.deserializer.read(eventStreamSchema, body);
+                        Object.assign(out, { ...implicitPayload, ...out });
                     }
                     return {
                         [unionMember]: await this.readEventMember(eventStreamSchema, body, hasBindings, out),
@@ -29079,6 +29809,7 @@ class EventStreamSerde {
         let eventType = unionMember;
         let explicitPayloadMember = null;
         let explicitPayloadContentType;
+        let hasPayload = true;
         const isKnownSchema = (() => {
             const struct = unionSchema.getSchema();
             return struct[4].includes(unionMember);
@@ -29100,12 +29831,15 @@ class EventStreamSerde {
                     else if (eventHeader) {
                         const value = event[unionMember][memberName];
                         let type = "binary";
+                        let headerValue = value;
                         if (memberSchema.isNumericSchema()) {
                             if ((-2) ** 31 <= value && value <= 2 ** 31 - 1) {
                                 type = "integer";
+                                headerValue = Number(value);
                             }
                             else {
                                 type = "long";
+                                headerValue = value == null ? value : toInt64(value);
                             }
                         }
                         else if (memberSchema.isTimestampSchema()) {
@@ -29120,13 +29854,23 @@ class EventStreamSerde {
                         if (value != null) {
                             additionalHeaders[memberName] = {
                                 type,
-                                value,
+                                value: headerValue,
                             };
                             delete event[unionMember][memberName];
                         }
                     }
                 }
-                if (explicitPayloadMember !== null) {
+                let hasPayloadMembers = false;
+                for (const [, memberSchema] of eventSchema.structIterator()) {
+                    if (!memberSchema.getMergedTraits().eventHeader) {
+                        hasPayloadMembers = true;
+                        break;
+                    }
+                }
+                if (!hasPayloadMembers) {
+                    hasPayload = false;
+                }
+                else if (explicitPayloadMember !== null) {
                     const payloadSchema = eventSchema.getMemberSchema(explicitPayloadMember);
                     if (payloadSchema.isBlobSchema()) {
                         explicitPayloadContentType = "application/octet-stream";
@@ -29147,7 +29891,9 @@ class EventStreamSerde {
                 throw new Error("@smithy/core/event-streams - non-struct member not supported in event stream union.");
             }
         }
-        const messageSerialization = serializer.flush() ?? new Uint8Array();
+        const messageSerialization = hasPayload
+            ? (serializer.flush() ?? new Uint8Array())
+            : new Uint8Array();
         const body = typeof messageSerialization === "string"
             ? (this.serdeContext?.utf8Decoder ?? fromUtf8)(messageSerialization)
             : messageSerialization;
@@ -29156,8 +29902,17 @@ class EventStreamSerde {
             eventType,
             explicitPayloadContentType,
             additionalHeaders,
+            hasPayload,
         };
     }
+}
+function toInt64(value) {
+    if (typeof value === "bigint") {
+        const bytes = new Uint8Array(8);
+        new DataView(bytes.buffer).setBigInt64(0, value);
+        return new Int64(bytes);
+    }
+    return Int64.fromNumber(value);
 }
 
 __webpack_unused_export__ = EventStreamCodec;
@@ -30051,6 +30806,7 @@ class RpcProtocol extends HttpProtocol {
     }
 }
 
+const EVENT_STREAM_CONTENT_TYPE = "application/vnd.amazon.eventstream";
 class AbstractRpcV2Protocol extends RpcProtocol {
     constructor({ defaultNamespace, errorTypeRegistries, }) {
         super({ defaultNamespace, errorTypeRegistries });
@@ -30068,6 +30824,12 @@ class AbstractRpcV2Protocol extends RpcProtocol {
         }
         else {
             this.applyEmptyBody(request);
+        }
+        if (NormalizedSchema.of(operationSchema.input).getEventStreamMember()) {
+            request.headers["content-type"] = EVENT_STREAM_CONTENT_TYPE;
+        }
+        if (NormalizedSchema.of(operationSchema.output).getEventStreamMember()) {
+            request.headers["accept"] = EVENT_STREAM_CONTENT_TYPE;
         }
         const { service, operation } = getSmithyContext(context);
         const path = `/service/${service}/operation/${operation}`;
@@ -32337,7 +33099,7 @@ const isCredentialsInvalidatedError = (error) => error.$metadata?.credentialsInv
 const isBrowserNetworkError = (error) => {
     const errorMessages = new Set([
         "Failed to fetch",
-        "NetworkError when attempting to fetch resource",
+        "NetworkError when attempting to fetch resource.",
         "The Internet connection appears to be offline",
         "Load failed",
         "Network request failed",
@@ -36393,8 +37155,8 @@ exports.ENV_CMDS_FULL_URI = ENV_CMDS_FULL_URI;
 exports.ENV_CMDS_RELATIVE_URI = ENV_CMDS_RELATIVE_URI;
 __webpack_unused_export__ = Endpoint;
 exports.fromContainerMetadata = fromContainerMetadata;
-exports.fromInstanceMetadata = fromInstanceMetadata;
-__webpack_unused_export__ = fromInstanceMetadataSource;
+__webpack_unused_export__ = fromInstanceMetadata;
+exports.fromInstanceMetadataSource = fromInstanceMetadataSource;
 __webpack_unused_export__ = getInstanceMetadataEndpoint;
 __webpack_unused_export__ = httpRequest;
 __webpack_unused_export__ = providerConfigFromInit;
