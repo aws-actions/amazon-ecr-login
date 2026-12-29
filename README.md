@@ -245,6 +245,18 @@ The input does not apply to ECR Public.
           registries: "123456789012"
 ```
 
+A global token is valid for 12 hours by default. Set `global-token-duration-seconds` to request a shorter-lived token. The minimum is 300 seconds (5 minutes). The input is only valid with `ecr-private-token-type: global-token`.
+
+```yaml
+      - name: Login to Amazon ECR with a 15 minute global token
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+        with:
+          ecr-private-token-type: global-token
+          registries: "123456789012"
+          global-token-duration-seconds: 900
+```
+
 See the [Amazon ECR registry authentication documentation](https://docs.aws.amazon.com/AmazonECR/latest/userguide/registry_auth.html) for details.
 
 ### Docker Credentials
