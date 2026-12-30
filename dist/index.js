@@ -4,7 +4,7 @@ import { EOL as __WEBPACK_EXTERNAL_MODULE_os_EOL__, default as __WEBPACK_EXTERNA
 import { randomUUID as __WEBPACK_EXTERNAL_MODULE_crypto_randomUUID__ } from "crypto";
 import { appendFileSync as __WEBPACK_EXTERNAL_MODULE_fs_appendFileSync__, constants as __WEBPACK_EXTERNAL_MODULE_fs_constants__, existsSync as __WEBPACK_EXTERNAL_MODULE_fs_existsSync__, promises as __WEBPACK_EXTERNAL_MODULE_fs_promises__ } from "fs";
 import { basename as __WEBPACK_EXTERNAL_MODULE_path_basename__, delimiter as __WEBPACK_EXTERNAL_MODULE_path_delimiter__, dirname as __WEBPACK_EXTERNAL_MODULE_path_dirname__, extname as __WEBPACK_EXTERNAL_MODULE_path_extname__, join as __WEBPACK_EXTERNAL_MODULE_path_join__, resolve as __WEBPACK_EXTERNAL_MODULE_path_resolve__, sep as __WEBPACK_EXTERNAL_MODULE_path_sep__ } from "path";
-import { Agent as __WEBPACK_EXTERNAL_MODULE_http_Agent__ } from "http";
+import { Agent as __WEBPACK_EXTERNAL_MODULE_http_Agent__, maxHeaderSize as __WEBPACK_EXTERNAL_MODULE_http_maxHeaderSize__ } from "http";
 import { Agent as __WEBPACK_EXTERNAL_MODULE_https_Agent__ } from "https";
 import "string_decoder";
 import { EventEmitter as __WEBPACK_EXTERNAL_MODULE_events_EventEmitter__ } from "events";
@@ -8765,7 +8765,7 @@ const commonParams = {
     UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" },
 };
 
-var version = "3.1193.0";
+var version = "3.1196.0";
 var packageInfo = {
 	version: version};
 
@@ -72633,6 +72633,45 @@ class Agent extends __WEBPACK_EXTERNAL_MODULE_http_Agent__ {
             }
         }
     }
+    drainRequests(failedReq, name, options) {
+        const queue = this.requests[name];
+        if (!queue || queue.length === 0) {
+            return;
+        }
+        const failedIndex = queue.indexOf(failedReq);
+        if (failedIndex !== -1) {
+            queue.splice(failedIndex, 1);
+        }
+        if (queue.length === 0) {
+            // @ts-expect-error `requests` is readonly in `@types/node`
+            delete this.requests[name];
+            return;
+        }
+        const socketCount = this.sockets[name]?.length ?? 0;
+        // @ts-expect-error `totalSocketCount` isn't defined in `@types/node`
+        const totalSocketCount = this.totalSocketCount;
+        if (socketCount >= this.maxSockets ||
+            totalSocketCount >= this.maxTotalSockets) {
+            return;
+        }
+        const nextReq = queue.shift();
+        if (!nextReq) {
+            return;
+        }
+        if (queue.length === 0) {
+            // @ts-expect-error `requests` is readonly in `@types/node`
+            delete this.requests[name];
+        }
+        this.createSocket(nextReq, options, (err, socket) => {
+            if (err) {
+                // @ts-expect-error the error overload is missing from `@types/node`
+                nextReq.onSocket(null, err);
+            }
+            else {
+                nextReq.onSocket(socket);
+            }
+        });
+    }
     // In order to properly update the socket pool, we need to call `getName()` on
     // the core `https.Agent` if it is a secureEndpoint.
     getName(options) {
@@ -72653,20 +72692,21 @@ class Agent extends __WEBPACK_EXTERNAL_MODULE_http_Agent__ {
             .then(() => this.connect(req, connectOpts))
             .then((socket) => {
             this.decrementSockets(name, fakeSocket);
-            if (typeof socket
-                .addRequest === 'function') {
-                try {
+            try {
+                if (socket &&
+                    typeof socket.addRequest === 'function') {
                     return socket.addRequest(req, connectOpts);
                 }
-                catch (err) {
-                    return cb(err);
-                }
+                this[INTERNAL].currentSocket = socket;
+                // @ts-expect-error `createSocket()` isn't defined in `@types/node`
+                super.createSocket(req, options, cb);
             }
-            this[INTERNAL].currentSocket = socket;
-            // @ts-expect-error `createSocket()` isn't defined in `@types/node`
-            super.createSocket(req, options, cb);
+            catch (err) {
+                cb(err);
+            }
         }, (err) => {
             this.decrementSockets(name, fakeSocket);
+            this.drainRequests(req, name, connectOpts);
             cb(err);
         });
     }
@@ -72702,6 +72742,7 @@ class Agent extends __WEBPACK_EXTERNAL_MODULE_http_Agent__ {
 
 ;// ./node_modules/https-proxy-agent/dist/parse-proxy-response.js
 
+
 const parse_proxy_response_debug = src('https-proxy-agent:parse-proxy-response');
 function parseProxyResponse(socket) {
     return new Promise((resolve, reject) => {
@@ -72711,6 +72752,11 @@ function parseProxyResponse(socket) {
         // HTTP parser is hooked up...
         let buffersLength = 0;
         const buffers = [];
+        let connect;
+        let bodyStart = 0;
+        // The last few bytes received, so that a "\r\n\r\n" split across
+        // chunks is still found without searching everything again.
+        let tail = Buffer.alloc(0);
         function read() {
             const b = socket.read();
             if (b)
@@ -72720,30 +72766,71 @@ function parseProxyResponse(socket) {
         }
         function cleanup() {
             socket.removeListener('end', onend);
+            socket.removeListener('close', onclose);
             socket.removeListener('error', onerror);
             socket.removeListener('readable', read);
         }
         function onend() {
-            cleanup();
             parse_proxy_response_debug('onend');
+            socket.destroy();
+        }
+        // A TLS socket that ends during the handshake emits "error" after
+        // "end". Reject on "close", so that the error is reported first.
+        function onclose() {
+            cleanup();
+            parse_proxy_response_debug('onclose');
+            if (connect) {
+                // The proxy closed the connection before sending the whole
+                // body. Replay whatever was received.
+                resolve({
+                    connect,
+                    buffered: Buffer.concat(buffers, buffersLength),
+                });
+                return;
+            }
             reject(new Error('Proxy connection ended before receiving CONNECT response'));
         }
         function onerror(err) {
             cleanup();
             parse_proxy_response_debug('onerror %o', err);
+            if (connect) {
+                // The headers already arrived, so replay what was received.
+                resolve({
+                    connect,
+                    buffered: Buffer.concat(buffers, buffersLength),
+                });
+                return;
+            }
             reject(err);
         }
         function ondata(b) {
+            const previousLength = buffersLength;
             buffers.push(b);
             buffersLength += b.length;
-            const buffered = Buffer.concat(buffers, buffersLength);
-            const endOfHeaders = buffered.indexOf('\r\n\r\n');
+            if (connect) {
+                onbody(connect);
+                return;
+            }
+            // Only search the new data, plus the end of the previous data in
+            // case the "\r\n\r\n" is split across chunks.
+            const searched = Buffer.concat([tail, b]);
+            const index = searched.indexOf('\r\n\r\n');
+            const endOfHeaders = index === -1 ? -1 : previousLength - tail.length + index;
+            const maxHeadersLength = getMaxHeadersLength();
+            if (endOfHeaders === -1
+                ? buffersLength >= maxHeadersLength
+                : endOfHeaders + 4 > maxHeadersLength) {
+                socket.destroy();
+                return reject(new Error('Proxy CONNECT response headers too large'));
+            }
             if (endOfHeaders === -1) {
                 // keep buffering
                 parse_proxy_response_debug('have not received end of HTTP headers yet...');
+                tail = searched.subarray(-3);
                 read();
                 return;
             }
+            const buffered = Buffer.concat(buffers, buffersLength);
             const headerParts = buffered
                 .slice(0, endOfHeaders)
                 .toString('ascii')
@@ -72779,20 +72866,54 @@ function parseProxyResponse(socket) {
                 }
             }
             parse_proxy_response_debug('got proxy server response: %o %o', firstLine, headers);
+            connect = {
+                statusCode,
+                statusText,
+                headers,
+            };
+            bodyStart = endOfHeaders + 4;
+            onbody(connect);
+        }
+        function onbody(response) {
+            // A non-200 response is replayed to the HTTP client after the
+            // proxy socket is closed, so wait for its whole body first, or
+            // the client sees the response end early. A 200 response has no
+            // body: the bytes after its headers belong to the tunnel.
+            const bodyLength = getExpectedBodyLength(response);
+            if (response.statusCode !== 200 &&
+                buffersLength - bodyStart < bodyLength) {
+                parse_proxy_response_debug('have not received the whole proxy response body yet...');
+                read();
+                return;
+            }
             cleanup();
             resolve({
-                connect: {
-                    statusCode,
-                    statusText,
-                    headers,
-                },
-                buffered,
+                connect: response,
+                buffered: Buffer.concat(buffers, buffersLength),
             });
         }
         socket.on('error', onerror);
         socket.on('end', onend);
+        socket.on('close', onclose);
         read();
     });
+}
+// Largest CONNECT response headers to buffer before giving up, so that a
+// proxy can't make the agent buffer data forever. 64 KiB is four times
+// Node.js' default `maxHeaderSize` of 16 KiB, so no response that Node.js
+// itself would accept is rejected, and a larger `--max-http-header-size`
+// raises the limit too.
+function getMaxHeadersLength() {
+    return Math.max(__WEBPACK_EXTERNAL_MODULE_http_maxHeaderSize__, 64 * 1024);
+}
+// Largest response body to wait for before replaying what was received.
+const MAX_BODY_LENGTH = 64 * 1024;
+function getExpectedBodyLength({ headers }) {
+    const contentLength = Number(headers['content-length']);
+    if (!Number.isSafeInteger(contentLength) || contentLength < 0) {
+        return 0;
+    }
+    return Math.min(contentLength, MAX_BODY_LENGTH);
 }
 //# sourceMappingURL=parse-proxy-response.js.map
 ;// ./node_modules/proxy-agent-negotiate/dist/index.js
@@ -72868,6 +72989,11 @@ class HttpsProxyAgent extends Agent {
     constructor(proxy, opts) {
         super(opts);
         this.options = { path: undefined };
+        if (opts?.timeout !== undefined) {
+            // Let Node.js apply the timeout to the socket once the tunnel is up,
+            // like it does for the sockets of a regular `http.Agent`.
+            this.options.timeout = opts.timeout;
+        }
         this.proxy = typeof proxy === 'string' ? new __WEBPACK_EXTERNAL_MODULE_url_URL__(proxy) : proxy;
         this.proxyHeaders = opts?.headers ?? {};
         dist_debug('Creating new HttpsProxyAgent instance: %o', this.proxy.href);
@@ -72933,21 +73059,23 @@ class HttpsProxyAgent extends Agent {
             payload += `${name}: ${headers[name]}\r\n`;
         }
         const proxyResponsePromise = parseProxyResponse(socket);
+        const removeTimeoutListener = destroyOnTimeout(socket);
         socket.write(`${payload}\r\n`);
-        const { connect, buffered } = await proxyResponsePromise;
+        const { connect, buffered } = await proxyResponsePromise.finally(removeTimeoutListener);
         req.emit('proxyConnect', connect);
         this.emit('proxyConnect', connect, req);
         req.emit('proxy', { proxy: this.proxy.href, socket });
         if (connect.statusCode === 200) {
             req.once('socket', resume);
+            unshiftRemainder(socket, buffered);
             if (opts.secureEndpoint) {
                 // The proxy is connecting to a TLS server, so upgrade
                 // this socket connection to a TLS connection.
                 dist_debug('Upgrading socket connection to TLS');
-                return __WEBPACK_EXTERNAL_MODULE_tls_connect__({
-                    ...omit(setServernameFromNonIpHost(opts), 'host', 'path', 'port'),
+                return moveTimeout(socket, __WEBPACK_EXTERNAL_MODULE_tls_connect__({
+                    ...omit(setServernameFromNonIpHost(opts), 'path', 'port'),
                     socket,
-                });
+                }));
             }
             return socket;
         }
@@ -73024,18 +73152,20 @@ class HttpsProxyAgent extends Agent {
             payload += `${name}: ${headers[name]}\r\n`;
         }
         const proxyResponsePromise = parseProxyResponse(socket);
+        const removeTimeoutListener = destroyOnTimeout(socket);
         socket.write(`${payload}\r\n`);
-        const { connect } = await proxyResponsePromise;
+        const { connect, buffered } = await proxyResponsePromise.finally(removeTimeoutListener);
         req.emit('proxyConnect', connect);
         this.emit('proxyConnect', connect, req);
         if (connect.statusCode === 200) {
             req.once('socket', resume);
+            unshiftRemainder(socket, buffered);
             if (opts.secureEndpoint) {
                 dist_debug('Upgrading socket connection to TLS');
-                return __WEBPACK_EXTERNAL_MODULE_tls_connect__({
-                    ...omit(setServernameFromNonIpHost(opts), 'host', 'path', 'port'),
+                return moveTimeout(socket, __WEBPACK_EXTERNAL_MODULE_tls_connect__({
+                    ...omit(setServernameFromNonIpHost(opts), 'path', 'port'),
                     socket,
-                });
+                }));
             }
             return socket;
         }
@@ -73045,6 +73175,42 @@ class HttpsProxyAgent extends Agent {
     }
 }
 HttpsProxyAgent.protocols = ['http', 'https'];
+// Bytes that arrived in the same read as the CONNECT response headers were
+// already consumed by parseProxyResponse(). Put the bytes after the header
+// terminator back so the tunneled stream still sees them.
+function unshiftRemainder(socket, buffered) {
+    const endOfHeaders = buffered.indexOf('\r\n\r\n');
+    if (endOfHeaders === -1) {
+        return;
+    }
+    const remainder = buffered.subarray(endOfHeaders + 4);
+    if (remainder.length > 0) {
+        socket.unshift(remainder);
+    }
+}
+// A `timeout` option is passed on to `net.connect()` or `tls.connect()`, which
+// only emits "timeout" on the socket. Nothing else listens for it until the
+// socket is handed to the HTTP client, so destroy the socket if it times out
+// while waiting for the CONNECT response. Returns a function that removes the
+// listener again.
+function destroyOnTimeout(socket) {
+    function ontimeout() {
+        dist_debug('Proxy connection timed out');
+        socket.destroy(new Error('Proxy connection timed out'));
+    }
+    socket.once('timeout', ontimeout);
+    return () => socket.removeListener('timeout', ontimeout);
+}
+// The HTTP client gets the TLS socket, so the idle timeout set on the
+// underlying proxy socket has to move to the TLS socket for its "timeout"
+// event to reach the request.
+function moveTimeout(socket, tlsSocket) {
+    if (socket.timeout) {
+        tlsSocket.setTimeout(socket.timeout);
+        socket.setTimeout(0);
+    }
+    return tlsSocket;
+}
 function resume(socket) {
     // Defer the resume so that all 'socket' event handlers have a chance
     // to attach their listeners (e.g. the HTTP client's 'data' handler)
