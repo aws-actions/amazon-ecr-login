@@ -271,6 +271,12 @@ If using ECR Public:
 
 ## Self-Hosted Runners
 
+### Docker logout
+
+By default, the action runs `docker logout` for each registry it logged in to when the job ends. Later steps in the same job can still use the login.
+
+The `skip-logout` input exists for backward compatibility. Leave it at its default (`false`) on persistent runners. Setting it to `true` skips this cleanup and can leave credentials available to later jobs that share the same Docker configuration.
+
 ### Proxy Configuration
 
 If you run in self-hosted environments and/or in secured environments where you need to use a specific proxy, you can set it in the action manually.
